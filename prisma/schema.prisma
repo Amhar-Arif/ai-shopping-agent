@@ -1,0 +1,32 @@
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+
+
+model User {
+  id              String        @id @default(uuid())
+  email           String        @unique
+  name            String
+  phone           String?       // e.g. "+94771234567"
+  addresses       Json?         // UserAddress[] — categorized saved delivery addresses
+  profileComplete Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  chatSessions    ChatSession[]
+  orders          Order[]
+  cart            Json?
+}
+
+model Order {
+  id              String      @id @default(uuid())
+  userId          String
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status          String      // completed, pending, cancelled
+  totalLKR        Float
