@@ -177,3 +177,54 @@ export interface Message {
   thinkingSteps?: {
     step: string;
     status: "running" | "completed";
+    content: string;
+    durationMs?: number;
+    terms?: string[]; // parallel search terms for capsule rendering (baseLlmTerms)
+    term?: string;    // single term for per-pipeline steps (searching_kapruka, validating_relevance)
+  }[];
+  activeToolCall?: { name: string; args: unknown } | null;
+  activeToolCalls?: Array<{ name: string; args: unknown }>; // accumulates parallel tool calls
+
+  // Pillar 1 & 3: products
+  inlineProductsHeader?: string;
+  inlineProducts?: InlineProduct[];
+  productGroups?: ProductGroup[];
+  showViewProductsButton?: boolean;
+
+  // Pillar 2: delivery
+  deliveryResult?: DeliveryResult;
+  trackingResult?: TrackingResult;
+  citySuggestions?: Array<{ name: string; alias?: string; province?: string }>;
+
+
+
+  // Pillar 5: services
+  serviceListing?: ServiceListing;
+
+  // Checkout links
+  checkoutLinks?: CheckoutLink[];
+  checkoutFormProduct?: InlineProduct;
+
+  // Conversational order flow — NEW (phase-driven step bubbles)
+  orderFlowStep?: OrderFlowStepData;
+
+  // Conversational order flow — LEGACY (kept for backward compat with old chat history)
+  orderFlowProduct?: InlineProduct;
+  orderFlowStockStatus?: "in_stock" | "out_of_stock" | "limited";
+  orderFlowStockQty?: number;
+
+  // Google Search Grounding sources
+  groundingSources?: Array<{ title: string; uri: string }>;
+
+  // Follow-ups
+  followUpText?: string;
+  followUpSamples?: string[];
+}
+
+export interface HistoryItem {
+  id: string;
+  query: string;
+  date: string;
+  queryType: "design" | "manufacturer" | "bestseller" | "product" | "general";
+  messages: Message[];
+}
