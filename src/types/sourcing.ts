@@ -102,3 +102,78 @@ export interface OrderFlowStepData {
     warning?: string;
   };
 }
+
+export interface DeliveryResult {
+  city: string;
+  canDeliver: boolean;
+  deliveryDate?: string;
+  flatRateLKR?: number;
+  perishableAllowed?: boolean;
+  warning?: string;
+}
+
+export interface TrackingStep {
+  timestamp: string;
+  status: string;
+  location?: string;
+  description: string;
+}
+
+export interface TrackingResult {
+  orderId: string;
+  currentStatus: string;
+  estimatedDelivery?: string;
+  steps: TrackingStep[];
+}
+
+
+
+export interface ServiceProvider {
+  id: string;
+  name: string;
+  category: string;
+  specialization: string;
+  rating: number;
+  reviewCount: number;
+  experienceYears: number;
+  coverageAreas: string[];
+  pricingLKR: string;
+  phone: string;
+  verified: boolean;
+  responseTime: string;
+}
+
+export interface ServiceListing {
+  category: string;
+  categoryLabel: string;
+  providers: ServiceProvider[];
+  needsCityInput: boolean;
+  cityPrompt?: string;
+}
+
+export interface CheckoutLink {
+  productId: string;
+  productTitle: string;
+  priceLKR: number;
+  checkoutUrl: string;
+  expiresAt: string;
+}
+
+export interface ProductGroup {
+  title: string;
+  products: InlineProduct[];
+}
+
+export interface Message {
+  id: string;
+  sender: "user" | "ai";
+  text: string;
+  timestamp: Date;
+  status?: "sending" | "sent" | "analyzing";
+  isInitialPrompt?: boolean;
+  samples?: string[];
+
+  // Thought process
+  thinkingSteps?: {
+    step: string;
+    status: "running" | "completed";
