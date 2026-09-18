@@ -1,0 +1,104 @@
+export interface InlineProduct {
+  id: string;
+  name?: string;
+  title?: string; // legacy compat
+  price?: number;          // LKR (from MCP)
+  priceDisplay?: string;   // formatted
+  originalPrice?: number;  // original LKR price (before discount)
+  imageUrl?: string;
+  category?: string;
+  inStock?: boolean;
+  description?: string;
+  url?: string;
+  isSME?: boolean;
+  currency?: string;
+  // legacy fields
+  moq?: string;
+  supplier?: string;
+  location?: string;
+  years?: number;
+  rating?: number;
+  verified?: boolean;
+  image?: string;
+  bgColor?: string;
+}
+
+// ── Conversational Order Flow Types ───────────────────────────────────────────
+
+export interface CartItem {
+  id: string;
+  supplierId?: string;
+  name: string;
+  price: number;
+  quantity: number;
+  imageUrl?: string;
+  inStock?: boolean;
+  stockQty?: number;
+}
+
+export type OrderFlowPhase =
+  | "qty_ask"            // AI asked quantity — show quantity picker widget
+  | "delivery_ask"       // AI asked delivery location — show all saved address cards + new address button
+  | "new_address_form"   // Combined name+phone+rough-location+map form (replaces address_ask)
+  | "address_ask"        // LEGACY: kept for backward compat with old DB sessions → renders as map_open
+  | "map_open"           // LEGACY: show embedded Google Map for pin drop (old sessions only)
+  | "delivery_date_ask" // NEW: user picks delivery date + optional gift/personal message
+  | "payment_ask"        // AI asked payment method — show COD / Card buttons
+  | "confirmed"          // Order placed — show confirmation card
+  | "out_of_stock";      // Product out of stock — show apology
+
+export interface SavedAddress {
+  name: string;
+  phone: string;
+  address: string;
+  city: string; // Must be one of KAPRUKA_CITIES from @/constants/cities
+}
+
+/** Categorized saved delivery address per user */
+export interface UserAddress {
+  id: string;
+  type: "home" | "work" | "custom";
+  label: string;          // "Home" | "Work" | user-typed
+  recipientName: string;  // who receives delivery
+  phone: string;          // delivery contact number
+  addressLine: string;    // street / rough address text
+  city: string;           // Must be one of KAPRUKA_CITIES from @/constants/cities
+  lat?: number;           // from Google Maps pin
+  lng?: number;
+  formattedAddress?: string; // full formatted address from geocoder
+  isDefault: boolean;
+}
+
+export interface GeocodedLocation {
+  lat: number;
+  lng: number;
+  label: string;           // short place name (e.g. "Bogahakumbura")
+  formattedAddress: string; // full formatted address from Geocoding API
+}
+
+export interface OrderFlowStepData {
+  phase: OrderFlowPhase;
+  product?: InlineProduct;
+  cartItems?: CartItem[];
+  stockStatus?: "in_stock" | "out_of_stock" | "limited";
+  stockQty?: number;              // estimated available quantity
+  savedAddress?: SavedAddress;    // user's default saved address
+  savedAddresses?: UserAddress[]; // all user saved addresses for delivery_ask phase
+  geocodedLocation?: GeocodedLocation; // geocoded result for map_open phase
+  confirmedQuantity?: number;     // quantity confirmed by user
+  confirmedAddress?: SavedAddress; // delivery address confirmed by user
+  paymentMethod?: "cod" | "card"; // confirmed payment method
+  checkoutUrl?: string;           // card payment URL after order placed
+  orderId?: string;               // order reference after placement
+  errorMessage?: string;          // e.g. "requested qty exceeds stock" or delivery date error
+  // Delivery date step fields
+  deliveryDate?: string;          // YYYY-MM-DD confirmed delivery date
+  personalMessage?: string;       // optional gift/personal message
+  deliveryCheckResult?: {         // result from kapruka_check_delivery, shown in DeliveryConfirmedBubble
+    city: string;
+    canDeliver: boolean;
+    flatRateLKR?: number;
+    nextAvailableDate?: string;   // shown if canDeliver = false
+    warning?: string;
+  };
+}
