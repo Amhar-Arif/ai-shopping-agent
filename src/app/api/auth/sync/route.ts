@@ -68,3 +68,61 @@ export const POST = withLogging(async function POST(req: Request) {
           authCartObj = {};
         }
 
+        let authAddressesArr: any[] = [];
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const dbUserAddresses = (dbUser as any).addresses;
+          authAddressesArr = typeof dbUserAddresses === "string" ? JSON.parse(dbUserAddresses as string) : (dbUserAddresses as any[]);
+          if (!Array.isArray(authAddressesArr)) authAddressesArr = [];
+        } catch {
+          authAddressesArr = [];
+        }
+
+        // Merge carts (guest wins on conflict for same session ID)
+        const mergedCart = { ...authCartObj, ...guestCartObj };
+
+        // Merge addresses (deduplicate by addressLine and city)
+        const mergedAddresses = [...authAddressesArr];
+        for (const gAddr of guestAddressesArr) {
+          if (!gAddr) continue;
+          const exists = mergedAddresses.some(
+            (a) => a?.addressLine?.trim().toLowerCase() === gAddr?.addressLine?.trim().toLowerCase() && 
+                   a?.city?.trim().toLowerCase() === gAddr?.city?.trim().toLowerCase()
+          );
+          if (!exists) {
+            mergedAddresses.push(gAddr);
+          }
+        }
+
+        // Update the authenticated user's cart and addresses
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await (prisma.user as any).update({
+          where: { id: user.id },
+          data: {
+            cart: mergedCart,
+            addresses: mergedAddresses,
+          },
+        });
+      }
+
+      // Migrate ChatSessions
+      await prisma.chatSession.updateMany({
+        where: { userId: guestId },
+        data: { userId: user.id },
+      });
+
+      // Migrate Orders
+      await prisma.order.updateMany({
+        where: { userId: guestId },
+        data: { userId: user.id },
+      });
+
+      console.log(`Migrated data from guest ${guestId} to user ${user.id}`);
+    }
+
+    return NextResponse.json({ success: true, user: dbUser, profileComplete: dbUser.profileComplete });
+  } catch (error) {
+    console.error("Error in /api/auth/sync:", error);
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+  }
+});
