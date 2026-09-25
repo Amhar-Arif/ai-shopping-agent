@@ -61,3 +61,54 @@ export default function AuthModal() {
           <div className="w-full aspect-square max-w-[260px] rounded-lg overflow-hidden border border-slate-200/60 bg-white shadow-md flex items-center justify-center p-5 relative z-10">
             <img
               src="/image.png"
+              alt="Kapruka AI"
+              className="w-full h-full object-contain rounded"
+            />
+          </div>
+        </div>
+
+        {/* Right Message & Actions Panel */}
+        <div className="flex-1 p-12 flex flex-col justify-center gap-10 relative min-h-[330px] md:min-h-[390px]">
+          {/* Floating Close Button */}
+          <button
+            onClick={closeAuthModal}
+            className="absolute top-5 right-5 text-slate-400 hover:text-slate-600 hover:bg-slate-50 p-1.5 rounded-lg transition-colors cursor-pointer z-10"
+          >
+            <X size={16} />
+          </button>
+
+          <div className="space-y-3 text-left">
+            <h3 className="text-3xl font-black text-slate-800 leading-tight tracking-tight">
+              {content.title}
+            </h3>
+            <p className="text-base text-slate-500 leading-relaxed font-medium">
+              {content.subtitle}
+            </p>
+          </div>
+
+          {/* Clean separation divider */}
+          <div className="h-px bg-slate-100 w-full" />
+
+          {/* Sign-In Actions */}
+          <div className="space-y-5">
+            <button
+              onClick={signInWithGoogle}
+              className="w-full flex items-center justify-center gap-3 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 text-slate-700 hover:text-[#402970] font-black py-[18px] px-6 rounded-lg shadow-sm hover:shadow active:scale-[0.98] transition-all cursor-pointer text-base group"
+            >
+              <GoogleIcon />
+              <span className="transition-colors">Sign in with Google</span>
+            </button>
+
+            <p className="text-xs text-slate-400 leading-normal text-left font-medium">
+              By continuing, you agree to Kapruka's{" "}
+              <a href="#" className="underline hover:text-slate-600 transition-colors">Terms of Service</a>{" "}
+              and{" "}
+              <a href="#" className="underline hover:text-slate-600 transition-colors">Privacy Policy</a>.
+            </p>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  );
+}
