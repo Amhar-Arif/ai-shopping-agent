@@ -74,3 +74,65 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [supabase]);
 
   const signInWithGoogle = async () => {
+    // Strip trailing slash so we never produce a double-slash URL like
+    // "https://example.com//auth/callback" which Supabase rejects,
+    // causing it to fall back to the dashboard Site URL (localhost).
+    const siteUrl = (
+      process.env.NEXT_PUBLIC_SITE_URL || window.location.origin
+    ).replace(/\/$/, "");
+    
+    // Pass the current path so the callback can redirect back to the current chat session
+    const nextPath = encodeURIComponent(window.location.pathname + window.location.search);
+    const callbackUrl = `${siteUrl}/auth/callback?next=${nextPath}`;
+
+    await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: callbackUrl,
+      },
+    });
+  };
+
+
+
+  const signOut = async () => {
+    await supabase.auth.signOut();
+  };
+
+  const openAuthModal = (reason: "message_limit" | "checkout" | "login") => {
+    setAuthModalReason(reason);
+    setIsAuthModalOpen(true);
+  };
+
+  const closeAuthModal = () => {
+    setIsAuthModalOpen(false);
+    setAuthModalReason(null);
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        session,
+        isLoading,
+        signInWithGoogle,
+        signOut,
+        isAuthModalOpen,
+        authModalReason,
+        openAuthModal,
+        closeAuthModal,
+        isSyncing,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const context = useContext(AuthContext);
+  if (context === undefined) {
+    throw new Error("useAuth must be used within an AuthProvider");
+  }
+  return context;
+}
