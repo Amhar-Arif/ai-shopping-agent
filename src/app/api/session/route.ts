@@ -95,3 +95,88 @@ export const GET = withLogging(async function GET(req: NextRequest) {
         take: limit,
         skip: offset,
       });
+
+      return NextResponse.json(sessions);
+    }
+  } catch (error: any) {
+    console.error("Session GET error:", error);
+    return NextResponse.json({ error: error.message || "Internal Server Error" }, { status: 500 });
+  }
+});
+
+export const PATCH = withLogging(async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const { userId, sessionId, cart } = body;
+
+    if (!userId) {
+      return NextResponse.json({ error: "Missing userId" }, { status: 400 });
+    }
+
+    let userExists = await prisma.user.findUnique({ where: { id: userId } });
+    if (!userExists && userId !== "guest") {
+      userExists = await prisma.user.create({
+        data: { id: userId, email: `guest-${userId}@guest.local`, name: "Guest User" }
+      });
+    }
+
+    let cartObj: Record<string, any[]> = {};
+    if (userExists?.cart) {
+      try {
+        cartObj = typeof userExists.cart === "string" ? JSON.parse(userExists.cart as string) : (userExists.cart as Record<string, any[]>);
+        if (Array.isArray(cartObj)) {
+          cartObj = {};
+        }
+      } catch (e) {
+        cartObj = {};
+      }
+    }
+
+    if (sessionId) {
+      cartObj[sessionId] = cart;
+
+      // Also update the active checkout session if it exists
+      try {
+        await prisma.checkoutSession.update({
+          where: { chatSessionId: sessionId },
+          data: { cartItems: cart },
+        });
+      } catch (err) {
+        // Ignored: CheckoutSession might not exist yet
+      }
+    }
+
+    const updatedUser = await (prisma.user as any).update({
+      where: { id: userId },
+      data: { cart: cartObj },
+    });
+
+    return NextResponse.json(updatedUser);
+  } catch (error: any) {
+    console.error("Session PATCH error:", error);
+    return NextResponse.json({ error: error.message || "Internal Server Error" }, { status: 500 });
+  }
+});
+
+export const POST = withLogging(async function POST(req: NextRequest) {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const { title, userId } = body;
+
+    // Ensure user exists (create a dummy guest user if needed)
+    if (userId && userId !== "guest") {
+      await prisma.user.upsert({
+        where: { id: userId },
+        update: {},
+        create: {
+          id: userId,
+          email: `guest-${userId}@guest.local`,
+          name: "Guest User",
+        },
+      });
+    }
+
+    const newSession = await prisma.chatSession.create({
+      data: {
+        title: title || "New Sourcing Task",
+        status: "active",
