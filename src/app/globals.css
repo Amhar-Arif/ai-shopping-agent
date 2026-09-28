@@ -81,3 +81,71 @@ body {
     transform: scale(1) translateY(0); 
     filter: blur(0);
   }
+}
+
+@layer utilities {
+  .animate-fadeIn       { animation: fadeIn       0.2s ease-out forwards; }
+  .animate-slideUp      { animation: slideUp      0.35s cubic-bezier(0.32, 0.72, 0, 1) forwards; }
+  .animate-fadeInScale  { animation: fadeInScale  0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .animate-slideInRight { animation: slideInRight 0.2s ease-out forwards; }
+  .animate-slideInDown  { animation: slideInDown  0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .animate-step-enter   { animation: step-enter   0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  .animate-glow-pulse   { animation: glow-pulse   1.5s ease-in-out infinite; }
+  .animate-progress-slide { animation: progress-slide 1.5s infinite linear; }
+  .animate-shimmer      { 
+    background: linear-gradient(90deg, transparent 0%, rgba(64,41,112,0.08) 50%, transparent 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.8s ease-in-out infinite;
+  }
+  .animate-product-reveal {
+    opacity: 0;
+    animation: productReveal 1.8s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .scrollbar-none { scrollbar-width: none !important; }
+  .scrollbar-none::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+}
+
+/* Disable focus rings/outlines on buttons and clickable elements to prevent blue outlines on click */
+button:focus,
+a:focus,
+[role="button"]:focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* ── Modern Premium Scrollbar Styling ───────────────────────────────── */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.3); /* sleek slate-400 */
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  transition: background-color 0.2s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(64, 41, 112, 0.5); /* brand purple theme */
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Firefox scrollbar compatibility & Global Font Alignment */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
+  font-family: var(--font-plus-jakarta-sans), system-ui, -apple-system, sans-serif !important;
+}
+
+button, input, select, textarea {
+  font-family: var(--font-plus-jakarta-sans), system-ui, -apple-system, sans-serif !important;
+}
+
