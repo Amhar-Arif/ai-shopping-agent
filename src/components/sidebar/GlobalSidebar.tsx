@@ -166,3 +166,171 @@ export default function GlobalSidebar({
             title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
             <CaretLineRight className={`absolute transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] ${
+              isEffectiveCollapsed ? "opacity-100 rotate-0 scale-100" : "opacity-0 rotate-90 scale-50 pointer-events-none"
+            }`} size={20} />
+            <CaretLineLeft className={`absolute transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] ${
+              !isEffectiveCollapsed ? "opacity-100 rotate-0 scale-100" : "opacity-0 -rotate-90 scale-50 pointer-events-none"
+            }`} size={20} />
+          </button>
+        </div>
+
+        {/* Main Navigation List */}
+        <div className="flex-1 px-3 py-2 space-y-1 overflow-y-auto scrollbar-none">
+          {/* New Chat Option */}
+          <button
+            onClick={onReset}
+            className={`w-full h-10 px-2.5 flex items-center justify-start rounded-xl text-sm transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] cursor-pointer relative outline-none group ${
+              activeHistoryId === undefined
+                ? "bg-white shadow-[0_2px_8px_rgba(0,0,0,0.04)] border border-slate-100/50 text-[#402970] font-bold"
+                : "text-slate-700 border border-transparent hover:bg-[#402970]/5 hover:text-[#402970] font-semibold"
+            }`}
+            title="New chat"
+          >
+            <SquarePen size={19} className="text-[#402970] shrink-0" />
+            <span className={`transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] overflow-hidden whitespace-nowrap ${
+              isEffectiveCollapsed ? "max-w-0 opacity-0 ml-0" : "max-w-[150px] opacity-100 ml-3"
+            }`}>
+              New chat
+            </span>
+            <span className={`absolute right-0 top-1/2 -translate-y-1/2 w-[3px] h-6 bg-[#402970] rounded-l-full transition-all duration-300 ${
+              isEffectiveCollapsed && activeHistoryId === undefined ? "opacity-100 scale-100" : "opacity-0 scale-50 pointer-events-none"
+            }`} />
+          </button>
+
+          {/* History Section Header */}
+          <div className="space-y-1 pt-1">
+            <button
+              onClick={() => { if (isEffectiveCollapsed) setIsCollapsed(false); }}
+              className="w-full flex items-center justify-between px-2.5 py-1.5 text-slate-800 font-bold text-sm select-none outline-none cursor-pointer hover:bg-slate-50/50 rounded-xl transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]"
+              title="History"
+            >
+              <div className="flex items-center">
+                <History size={19} className="text-[#402970] shrink-0" />
+                <span className={`transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] overflow-hidden whitespace-nowrap font-extrabold text-[13px] text-slate-800 tracking-wide ${
+                  isEffectiveCollapsed ? "max-w-0 opacity-0 ml-0" : "max-w-[150px] opacity-100 ml-3"
+                }`}>
+                  History
+                </span>
+              </div>
+            </button>
+
+            {/* History List Wrap with animating height/opacity */}
+            <div className={`transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] overflow-hidden ${
+              isEffectiveCollapsed ? "max-h-0 opacity-0 pointer-events-none" : "max-h-[70vh] opacity-100"
+            }`}>
+              {history.length > 0 && (
+                <SidebarHistoryList
+                  history={history}
+                  activeHistoryId={activeHistoryId}
+                  onSelectHistory={onSelectHistory}
+                  onDeleteHistory={handleDeleteHistory}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Section - System/User Actions */}
+        <div className="p-3 border-t border-slate-100/50 space-y-1 shrink-0">
+
+          {/* Language & Currency */}
+          <div className="relative" ref={languageContainerRef}>
+            <button
+              onClick={() => setShowLanguagePopover(!showLanguagePopover)}
+              className="w-full h-10 px-2.5 flex items-center justify-start transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] cursor-pointer outline-none group border border-slate-200 bg-white hover:bg-slate-50 hover:border-[#402970]/20 hover:shadow-sm text-slate-700 font-bold text-xs rounded-xl"
+              title={`Language & Currency: English-${currency}`}
+            >
+              <Globe size={19} className="text-[#402970] group-hover:text-[#402970] transition-colors shrink-0" />
+              <span className={`transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] overflow-hidden whitespace-nowrap group-hover:text-[#402970] transition-colors ${
+                isEffectiveCollapsed ? "max-w-0 opacity-0 ml-0" : "max-w-[150px] opacity-100 ml-2.5"
+              }`}>
+                English (<span className="uppercase">{currency}</span>)
+              </span>
+            </button>
+            {showLanguagePopover && (
+              <LanguagePopover onClose={() => setShowLanguagePopover(false)} align="right" />
+            )}
+          </div>
+
+          {/* Orders button */}
+          <button
+            onClick={() => {
+              if (user) {
+                setIsOrdersOpen(true);
+              } else {
+                openAuthModal("login");
+              }
+            }}
+            className="w-full h-10 px-2.5 flex items-center justify-start transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] cursor-pointer outline-none group border border-slate-200 bg-white hover:bg-slate-50 hover:border-[#402970]/20 hover:shadow-sm text-slate-700 font-bold text-xs rounded-xl"
+            title="My Orders"
+          >
+            <Package
+              size={19}
+              className="text-[#402970] group-hover:text-[#402970] transition-colors shrink-0"
+            />
+            <span className={`transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] overflow-hidden whitespace-nowrap group-hover:text-[#402970] transition-colors ${
+              isEffectiveCollapsed ? "max-w-0 opacity-0 ml-0" : "max-w-[150px] opacity-100 ml-2.5"
+            }`}>
+              My Orders
+            </span>
+          </button>
+
+          {/* ── User Area ─────────────────────────────────────── */}
+          {user ? (
+            /* Logged-in: click anywhere on the row to open Settings */
+            <button
+              onClick={handleUserAreaClick}
+              title="Open settings"
+              className="w-full h-11 p-1 flex items-center justify-start transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] cursor-pointer outline-none group border border-slate-200/60 bg-white hover:bg-[#402970]/5 hover:border-[#402970]/20 rounded-xl"
+            >
+              {/* Avatar: photo or initials */}
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt="Profile"
+                  className="w-8 h-8 rounded-full object-cover shrink-0 ring-2 ring-[#402970]/10 group-hover:ring-[#402970]/30 transition-all"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 bg-[#402970]/10 text-[#402970] group-hover:bg-[#402970]/20 transition-colors">
+                  {initials}
+                </div>
+              )}
+
+              {/* Name + email — inside transitionable container */}
+              <div className={`flex flex-col text-left min-w-0 flex-1 transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] overflow-hidden ${
+                isEffectiveCollapsed ? "max-w-0 opacity-0 ml-0" : "max-w-[150px] opacity-100 ml-2.5"
+              }`}>
+                <span className="text-xs font-bold text-slate-700 group-hover:text-[#402970] transition-colors truncate">
+                  {user.user_metadata?.full_name || "My Profile"}
+                </span>
+                <span className="text-[10px] text-slate-400 font-semibold group-hover:text-[#402970]/60 transition-colors truncate">
+                  {user.email}
+                </span>
+              </div>
+            </button>
+          ) : (
+            /* Guest: Sign in with Google button */
+            <button
+              onClick={handleUserAreaClick}
+              className="w-full h-10 px-2.5 flex items-center justify-start transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] cursor-pointer outline-none group border border-slate-200 bg-white hover:bg-slate-50 hover:border-[#402970]/20 hover:shadow-sm text-slate-700 font-bold text-xs rounded-xl"
+              title="Sign in with Google"
+            >
+              <GoogleIcon />
+              <span className={`transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] overflow-hidden whitespace-nowrap group-hover:text-[#402970] transition-colors ${
+                isEffectiveCollapsed ? "max-w-0 opacity-0 ml-0" : "max-w-[150px] opacity-100 ml-2.5"
+              }`}>
+                Sign in with Google
+              </span>
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* Settings Modal */}
+      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
+
+      {/* Orders Panel */}
+      <OrdersPanel isOpen={isOrdersOpen} onClose={() => setIsOrdersOpen(false)} />
+    </>
+  );
+}
