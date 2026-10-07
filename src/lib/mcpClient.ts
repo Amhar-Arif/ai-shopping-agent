@@ -157,3 +157,162 @@ async function callMCPTool(
 }
 
 function isRateLimit(err: unknown, text?: string): boolean {
+  if (text && text.toLowerCase().includes("rate limit")) {
+    return true;
+  }
+  if (err instanceof Error && err.message.toLowerCase().includes("rate limit")) {
+    return true;
+  }
+  if (typeof err === "string" && err.toLowerCase().includes("rate limit")) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Safe wrapper — catches errors and returns a typed MCPToolResult.
+ * Use this in tool functions that should not hard-crash the SSE stream.
+ * Includes rate limit retry logic.
+ */
+async function safeCallMCPTool<T>(
+  toolName: string,
+  args: Record<string, unknown>,
+  parser: (text: string) => T
+): Promise<MCPToolResult<T>> {
+  const maxRetries = 3;
+  let delay = 300; // ms
+
+  for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
+    let text = "";
+    try {
+      text = await callMCPTool(toolName, args);
+      
+      // Check if the response text itself is a rate limit error message
+      if (text.toLowerCase().includes("rate limit")) {
+        throw new Error(text);
+      }
+      
+      const data = parser(text);
+      return { success: true, data };
+    } catch (err: unknown) {
+      const isRate = isRateLimit(err, text);
+      
+      if (isRate && attempt <= maxRetries) {
+        console.warn(`[MCP] ${toolName} rate limited (attempt ${attempt}/${maxRetries}). Retrying in ${delay}ms...`);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        delay *= 2.5; // exponential backoff
+        continue;
+      }
+      
+      const error = err instanceof Error ? err.message : "Unknown MCP error";
+      console.error(`[MCP] ${toolName} failed:`, error);
+      return { success: false, error };
+    }
+  }
+  return { success: false, error: "Max retries exceeded" };
+}
+
+/** Safely parse JSON from MCP text response */
+function parseJSON<T>(text: string): T {
+  return JSON.parse(text) as T;
+}
+
+// ── Named Tool Wrappers ────────────────────────────────────────────────────
+
+/**
+ * Pillar 1 — Search the live Kapruka product catalog.
+ */
+export async function searchProducts(
+  query: string,
+  options: {
+    maxPrice?: number;
+    inStockOnly?: boolean;
+    page?: number;
+    currency?: string;
+  } = {}
+): Promise<MCPToolResult<KaprukaProduct[]>> {
+  const params: Record<string, unknown> = {
+    q: query,
+    response_format: "json",
+    limit: 50,
+  };
+  if (options.maxPrice !== undefined) params.max_price = options.maxPrice;
+  if (options.inStockOnly !== undefined) params.in_stock_only = options.inStockOnly;
+  if (options.currency) params.currency = options.currency;
+
+  return safeCallMCPTool("kapruka_search_products", { params }, (text) => {
+    const trimmed = text.trim();
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+      // If the MCP server returns a plain text string (e.g. "No products found..."),
+      // we treat it as a successful query with 0 results.
+      return [];
+    }
+
+    interface RawProduct {
+      id: string;
+      name: string;
+      summary?: string;
+      price: { amount: number | null; currency: string };
+      compare_at_price: { amount: number; currency: string } | null;
+      in_stock: boolean;
+      stock_level?: string;
+      image_url?: string | null;
+      category?: { id: string; name: string; slug: string };
+      rating?: number | null;
+      ships_internationally?: boolean;
+      url?: string;
+    }
+    interface RawResponse {
+      results?: RawProduct[];
+    }
+    const raw = parseJSON<RawResponse>(text);
+    const results = raw.results || [];
+    
+    // Deduplicate products by id to prevent key duplicates in React lists
+    const seen = new Set<string>();
+    const uniqueResults = results.filter((item) => {
+      if (!item.id) return false;
+      const key = item.id.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    return uniqueResults.map((item) => ({
+      id: item.id,
+      name: item.name,
+      price: item.price?.amount ?? 0,
+      originalPrice: item.compare_at_price?.amount || undefined,
+      currency: item.price?.currency || "LKR",
+      imageUrl: item.image_url || undefined,
+      category: item.category?.name || undefined,
+      inStock: item.in_stock,
+      description: item.summary || undefined,
+      url: item.url || undefined,
+    }));
+  });
+}
+
+/**
+ * Pillar 1 — Get full details for a specific Kapruka product.
+ */
+export async function getProduct(productId: string): Promise<MCPToolResult<KaprukaProduct>> {
+  return safeCallMCPTool(
+    "kapruka_get_product",
+    {
+      params: {
+        product_id: productId,
+        response_format: "json",
+      },
+    },
+    (text) => {
+      interface RawProductDetail {
+        id: string;
+        name: string;
+        description?: string;
+        summary?: string;
+        price: { amount: number | null; currency: string };
+        compare_at_price: { amount: number; currency: string } | null;
+        in_stock: boolean;
+        stock_level?: string;
+        category?: { id: string; name: string; slug: string };
