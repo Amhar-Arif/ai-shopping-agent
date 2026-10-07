@@ -316,3 +316,181 @@ export async function getProduct(productId: string): Promise<MCPToolResult<Kapru
         in_stock: boolean;
         stock_level?: string;
         category?: { id: string; name: string; slug: string };
+        images?: string[];
+        url?: string;
+        variants?: any[];
+        attributes?: Record<string, any>;
+        shipping?: Record<string, any>;
+      }
+      const raw = parseJSON<RawProductDetail>(text);
+      return {
+        id: raw.id,
+        name: raw.name,
+        price: raw.price?.amount ?? 0,
+        originalPrice: raw.compare_at_price?.amount || undefined,
+        currency: raw.price?.currency || "LKR",
+        imageUrl: raw.images?.[0] || undefined,
+        category: raw.category?.name || undefined,
+        inStock: raw.in_stock,
+        description: raw.description || raw.summary || undefined,
+        url: raw.url || undefined,
+        variants: raw.variants,
+        attributes: raw.attributes,
+        shipping: raw.shipping,
+      };
+    }
+  );
+}
+
+/**
+ * Pillar 1 — List all top-level Kapruka categories.
+ */
+export async function listCategories(): Promise<MCPToolResult<KaprukaCategory[]>> {
+  return safeCallMCPTool(
+    "kapruka_list_categories",
+    {
+      params: {
+        depth: 1,
+        response_format: "json",
+      },
+    },
+    (text) => {
+      interface RawListCategoriesResponse {
+        categories?: Array<{ name: string; url?: string }>;
+      }
+      const raw = parseJSON<RawListCategoriesResponse>(text);
+      return (raw.categories || []).map((c) => ({
+        name: c.name,
+        url: c.url,
+      }));
+    }
+  );
+}
+
+/**
+ * Pillar 1 — List all Kapruka categories with subcategories (depth: 2).
+ * Returns the full category tree needed by the Category Browse Agent.
+ */
+export async function listCategoriesDeep(): Promise<MCPToolResult<KaprukaCategoryDeep[]>> {
+  return safeCallMCPTool(
+    "kapruka_list_categories",
+    {
+      params: {
+        depth: 2,
+        response_format: "json",
+      },
+    },
+    (text) => {
+      interface RawSubcategory {
+        name: string;
+        url?: string;
+      }
+      interface RawCategoryDeep {
+        name: string;
+        url?: string;
+        subcategories?: RawSubcategory[];
+        children?: RawSubcategory[];
+      }
+      interface RawListCategoriesDeepResponse {
+        categories?: RawCategoryDeep[];
+      }
+      const raw = parseJSON<RawListCategoriesDeepResponse>(text);
+      return (raw.categories || []).map((c) => ({
+        name: c.name,
+        url: c.url,
+        subcategories: (c.subcategories || c.children || []).map((s) => ({
+          name: s.name,
+          url: s.url,
+        })),
+      }));
+    }
+  );
+}
+
+// ── Category Cache (10-minute TTL) ────────────────────────────────────────
+
+let _categoryCache: { data: KaprukaCategoryDeep[]; fetchedAt: number } | null = null;
+const CATEGORY_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+/**
+ * Returns the full depth-2 category tree, using a 10-minute in-memory cache
+ * to avoid repeated MCP calls. Falls back to stale cache if a refresh fails.
+ */
+export async function getCachedCategories(): Promise<KaprukaCategoryDeep[]> {
+  if (_categoryCache && Date.now() - _categoryCache.fetchedAt < CATEGORY_CACHE_TTL_MS) {
+    return _categoryCache.data;
+  }
+  const result = await listCategoriesDeep();
+  if (result.success && result.data) {
+    _categoryCache = { data: result.data, fetchedAt: Date.now() };
+    return result.data;
+  }
+  // If refresh failed but we have stale data, use it
+  if (_categoryCache?.data) {
+    console.warn("[MCP] Category refresh failed, using stale cache.");
+    return _categoryCache.data;
+  }
+  console.error("[MCP] Category fetch failed and no cache available.");
+  return [];
+}
+
+/**
+ * Pillar 1 — Create a guest checkout order.
+ * Returns a 60-minute locked click-to-pay URL.
+ *
+ * Security: recipient info is passed through only — never stored in source code.
+ */
+export async function createOrder(
+  productIdOrItems: string | Array<{ productId: string; quantity: number }>,
+  quantityOrRecipient: number | { name: string; phone: string; address: string; city: string },
+  recipientDetail?: { name: string; phone: string; address: string; city: string },
+  deliveryDate?: string,   // YYYY-MM-DD — user-chosen; falls back to tomorrow if omitted
+  giftMessage?: string     // optional gift_message passed to kapruka_create_order
+): Promise<MCPToolResult<KaprukaOrderResult>> {
+  // Resolve delivery date: use user-chosen date or fall back to tomorrow
+  const resolvedDate = deliveryDate ?? (() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return d.toISOString().split("T")[0];
+  })();
+
+  let cartPayload: Array<{ product_id: string; quantity: number }> = [];
+  let recipient: { name: string; phone: string; address: string; city: string };
+
+  if (Array.isArray(productIdOrItems)) {
+    cartPayload = productIdOrItems.map(item => ({
+      product_id: item.productId,
+      quantity: item.quantity,
+    }));
+    recipient = quantityOrRecipient as { name: string; phone: string; address: string; city: string };
+  } else {
+    cartPayload = [
+      {
+        product_id: productIdOrItems,
+        quantity: quantityOrRecipient as number,
+      },
+    ];
+    recipient = recipientDetail!;
+  }
+
+  const params = {
+    cart: cartPayload,
+    recipient: {
+      name: recipient.name,
+      phone: recipient.phone,
+    },
+    delivery: {
+      address: recipient.address,
+      city: recipient.city,
+      date: resolvedDate,
+    },
+    sender: {
+      name: "Kapruka Guest Client",
+      anonymous: true,
+    },
+    // Include gift_message only when provided
+    ...(giftMessage ? { gift_message: giftMessage } : {}),
+    response_format: "json",
+  };
+
+  return safeCallMCPTool("kapruka_create_order", { params }, (text) => {
