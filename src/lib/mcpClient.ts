@@ -494,3 +494,143 @@ export async function createOrder(
   };
 
   return safeCallMCPTool("kapruka_create_order", { params }, (text) => {
+    interface RawOrderResponse {
+      checkout_url: string;
+      order_ref: string;
+      expires_at: string;
+      summary?: {
+        grand_total: number;
+      };
+    }
+    const raw = parseJSON<RawOrderResponse>(text);
+    return {
+      checkoutUrl: raw.checkout_url,
+      orderId: raw.order_ref,
+      expiresAt: raw.expires_at,
+      totalLKR: raw.summary?.grand_total,
+    };
+  });
+}
+
+/**
+ * Pillar 2 — Check if Kapruka Grasshoppers can deliver to a city on a date.
+ */
+export async function checkDelivery(
+  city: string,
+  date: string,          // YYYY-MM-DD
+  productId: string
+): Promise<MCPToolResult<KaprukaDeliveryResult>> {
+  return safeCallMCPTool(
+    "kapruka_check_delivery",
+    {
+      params: {
+        city,
+        delivery_date: date,
+        product_id: productId,
+        response_format: "json",
+      },
+    },
+    (text) => {
+      interface RawDeliveryResponse {
+        city: string;
+        available: boolean;
+        next_available_date?: string;
+        rate?: number;
+        reason?: string;
+        perishable_warning?: string | null;
+      }
+      const raw = parseJSON<RawDeliveryResponse>(text);
+      return {
+        city: raw.city,
+        canDeliver: raw.available,
+        deliveryDate: raw.next_available_date,
+        flatRateLKR: raw.rate,
+        warning: raw.reason || raw.perishable_warning || undefined,
+      };
+    }
+  );
+}
+
+/**
+ * Pillar 2 — Track a Kapruka order by ID.
+ */
+export async function trackOrder(orderId: string): Promise<MCPToolResult<KaprukaTrackingResult>> {
+  return safeCallMCPTool(
+    "kapruka_track_order",
+    {
+      params: {
+        order_number: orderId,
+        response_format: "json",
+      },
+    },
+    (text) => {
+      interface RawTrackingStep {
+        step: string;
+        timestamp: string;
+        location?: string;
+      }
+      interface RawTrackingResponse {
+        order_number: string;
+        status_display: string;
+        delivery_date?: string;
+        progress?: RawTrackingStep[];
+      }
+      let raw: RawTrackingResponse;
+      try {
+        raw = parseJSON<RawTrackingResponse>(text);
+      } catch (e) {
+        // Kapruka API returns a plain string (e.g. "Error (ord-xxx)...") if tracking fails
+        return {
+          orderId,
+          currentStatus: "Tracking Not Available",
+          steps: [{
+            timestamp: new Date().toISOString(),
+            status: "Error",
+            description: text || "Invalid tracking ID or order not found",
+          }]
+        };
+      }
+      
+      return {
+        orderId: raw.order_number,
+        currentStatus: raw.status_display,
+        estimatedDelivery: raw.delivery_date,
+        steps: (raw.progress || []).map((step) => ({
+          timestamp: step.timestamp,
+          status: step.step,
+          description: step.step,
+          location: step.location,
+        })),
+      };
+    }
+  );
+}
+
+/**
+ * Pillar 2 — Search for valid Kapruka Grasshoppers delivery cities.
+ */
+export async function listDeliveryCities(
+  query: string
+): Promise<MCPToolResult<KaprukaCity[]>> {
+  return safeCallMCPTool(
+    "kapruka_list_delivery_cities",
+    {
+      params: {
+        query,
+        response_format: "json",
+        limit: 25,
+      },
+    },
+    (text) => {
+      interface RawCitiesResponse {
+        cities?: Array<{ name: string; aliases?: string[]; province?: string }>;
+      }
+      const raw = parseJSON<RawCitiesResponse>(text);
+      return (raw.cities || []).map((c) => ({
+        name: c.name,
+        alias: c.aliases?.join(", ") || undefined,
+        province: c.province || undefined,
+      }));
+    }
+  );
+}
