@@ -297,3 +297,131 @@ function extractFromDom($: cheerio.CheerioAPI): ScrapedProduct[] {
  * @example
  * ```ts
  * const products = await scrapeProductsFromCategoryUrl(
+ *   'https://www.kapruka.com/shops/specialoccasions/birthday-gifts.asp',
+ * );
+ * ```
+ */
+export async function scrapeProductsFromCategoryUrl(
+  url: string,
+  options?: { country?: string }
+): Promise<ScrapedProduct[]> {
+  let html = '';
+  let usedBrightData = false;
+
+  const targetCountry = options?.country?.toUpperCase() || 'LK';
+
+  if (targetCountry === 'LK' && config.brightData.apiKey && config.brightData.zone) {
+    try {
+      console.log(`[categoryPageScraper] Fetching ${url} via Bright Data targeting LK...`);
+      const bdResponse = await fetch('https://api.brightdata.com/request', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${config.brightData.apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          zone: config.brightData.zone,
+          url: url,
+          format: 'raw',
+          country: 'lk'
+        }),
+        signal: AbortSignal.timeout(30000)
+      });
+
+      if (bdResponse.ok) {
+        html = await bdResponse.text();
+        usedBrightData = true;
+      } else {
+        console.warn(`[categoryPageScraper] Bright Data returned status ${bdResponse.status}. Falling back to direct fetch.`);
+      }
+    } catch (err) {
+      console.warn(`[categoryPageScraper] Bright Data fetch failed: ${(err as Error).message}. Falling back to direct fetch.`);
+    }
+  }
+
+  if (!usedBrightData) {
+    console.log(`[categoryPageScraper] Fetching ${url} directly...`);
+    const response = await fetch(url, {
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      console.warn(
+        `[categoryPageScraper] HTTP ${response.status} for ${url}`,
+      );
+      return [];
+    }
+
+    html = await response.text();
+  }
+
+  const $ = cheerio.load(html);
+
+  // Method 1 — __NEXT_DATA__
+  const nextDataProducts = extractFromNextData($);
+  if (nextDataProducts !== null && nextDataProducts.length > 0) {
+    return nextDataProducts;
+  }
+
+  // Method 2 — DOM fallback
+  return extractFromDom($);
+}
+
+/**
+ * Rate-limited orchestrator that scrapes multiple Kapruka category URLs.
+ *
+ * URLs are fetched **sequentially** with a configurable stagger delay to
+ * avoid overwhelming the server. Errors for individual URLs are caught and
+ * logged — the orchestrator never throws.
+ *
+ * @param urls           - Array of `{ url, label }` objects to scrape.
+ * @param maxConcurrent  - Maximum concurrent requests (reserved for future
+ *                         parallel mode; currently sequential). Defaults to `3`.
+ * @param staggerMs      - Milliseconds to wait between consecutive fetches.
+ *                         Defaults to `150`.
+ * @returns An array matching the input order, each entry containing the label
+ *          and the scraped products (empty array on failure).
+ *
+ * @example
+ * ```ts
+ * const results = await scrapeMultipleCategoryUrls([
+ *   { url: 'https://www.kapruka.com/shops/birthday-gifts.asp', label: 'Birthday' },
+ *   { url: 'https://www.kapruka.com/shops/cakes.asp', label: 'Cakes' },
+ * ]);
+ * for (const { label, products } of results) {
+ *   console.log(`${label}: ${products.length} products`);
+ * }
+ * ```
+ */
+export async function scrapeMultipleCategoryUrls(
+  urls: Array<{ url: string; label: string }>,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  maxConcurrent: number = 3,
+  staggerMs: number = 150,
+  options?: { country?: string }
+): Promise<Array<{ label: string; products: ScrapedProduct[] }>> {
+  const results: Array<{ label: string; products: ScrapedProduct[] }> = [];
+
+  for (let i = 0; i < urls.length; i++) {
+    const { url, label } = urls[i];
+
+    try {
+      const products = await scrapeProductsFromCategoryUrl(url, options);
+      results.push({ label, products });
+    } catch (error) {
+      console.warn(
+        `[categoryPageScraper] Failed to scrape "${label}" (${url}):`,
+        error instanceof Error ? error.message : error,
+      );
+      results.push({ label, products: [] });
+    }
+
+    // Stagger delay between requests (skip after the last one).
+    if (i < urls.length - 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, staggerMs));
+    }
+  }
+
+  return results;
+}
