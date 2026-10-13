@@ -234,3 +234,123 @@ const SERVICE_REGISTRY: Record<ServiceCategory, ServiceProvider[]> = {
       coverageAreas: ["Colombo", "Nugegoda", "Maharagama"],
       pricingLKR: "Rs. 800 – 3,000 per visit",
       phone: "+94 76 *** ****", verified: false, responseTime: "Within 3 hours",
+    },
+  ],
+  plumbing: [
+    {
+      id: "sv-plmb-001", name: "Dinesh Plumbing & Maintenance", category: "plumbing",
+      specialization: "Pipe leaks, water pump repair, tank cleaning",
+      rating: 4.7, reviewCount: 203, experienceYears: 15,
+      coverageAreas: ["Colombo", "Sri Jayawardenepura", "Kelaniya"],
+      pricingLKR: "Rs. 1,200 – 5,000 per visit",
+      phone: "+94 77 *** ****", verified: true, responseTime: "Within 1 hour",
+    },
+    {
+      id: "sv-plmb-002", name: "CoolFlow Plumbing Services", category: "plumbing",
+      specialization: "Bathroom fittings, kitchen sinks, shower installations",
+      rating: 4.5, reviewCount: 118, experienceYears: 9,
+      coverageAreas: ["Colombo", "Gampaha", "Kandy"],
+      pricingLKR: "Rs. 1,500 – 7,000 per visit",
+      phone: "+94 70 *** ****", verified: true, responseTime: "Same day",
+    },
+    {
+      id: "sv-plmb-003", name: "AquaFix Lanka", category: "plumbing",
+      specialization: "Emergency leak repairs, drain unblocking",
+      rating: 4.3, reviewCount: 74, experienceYears: 5,
+      coverageAreas: ["Colombo", "Mount Lavinia"],
+      pricingLKR: "Rs. 900 – 4,000 per visit",
+      phone: "+94 75 *** ****", verified: false, responseTime: "Within 45 min",
+    },
+  ],
+  ac_repair: [
+    {
+      id: "sv-ac-001", name: "CoolBreeze AC Services", category: "ac_repair",
+      specialization: "All AC brands, gas refill, PCB repair, full servicing",
+      rating: 4.9, reviewCount: 312, experienceYears: 18,
+      coverageAreas: ["Colombo", "Kandy", "Galle", "Negombo"],
+      pricingLKR: "Rs. 2,500 – 12,000 per service",
+      phone: "+94 77 *** ****", verified: true, responseTime: "Same day",
+    },
+    {
+      id: "sv-ac-002", name: "IceCold HVAC Lanka", category: "ac_repair",
+      specialization: "Commercial & residential AC, duct cleaning",
+      rating: 4.7, reviewCount: 187, experienceYears: 12,
+      coverageAreas: ["Colombo", "Gampaha", "Kalutara"],
+      pricingLKR: "Rs. 3,000 – 20,000 per service",
+      phone: "+94 71 *** ****", verified: true, responseTime: "Within 2 hours",
+    },
+    {
+      id: "sv-ac-003", name: "Saman Aircon Repairs", category: "ac_repair",
+      specialization: "Budget AC repairs, remote sensor fixes, filter cleaning",
+      rating: 4.2, reviewCount: 93, experienceYears: 7,
+      coverageAreas: ["Colombo", "Nugegoda", "Dehiwela"],
+      pricingLKR: "Rs. 1,500 – 6,000 per service",
+      phone: "+94 76 *** ****", verified: false, responseTime: "Next morning",
+    },
+  ],
+  cleaning: [
+    {
+      id: "sv-clean-001", name: "SparkleClean Pro", category: "cleaning",
+      specialization: "Deep cleaning, carpet shampooing, sofa & mattress cleaning",
+      rating: 4.8, reviewCount: 275, experienceYears: 10,
+      coverageAreas: ["Colombo", "Gampaha", "Kandy", "Galle"],
+      pricingLKR: "Rs. 3,000 – 15,000 per session",
+      phone: "+94 77 *** ****", verified: true, responseTime: "Scheduled",
+    },
+    {
+      id: "sv-clean-002", name: "CleanSweep Lanka", category: "cleaning",
+      specialization: "Home & office cleaning, post-construction cleanup",
+      rating: 4.5, reviewCount: 134, experienceYears: 6,
+      coverageAreas: ["Colombo", "Sri Jayawardenepura"],
+      pricingLKR: "Rs. 2,000 – 10,000 per session",
+      phone: "+94 70 *** ****", verified: true, responseTime: "Same day available",
+    },
+  ],
+  pest_control: [
+    {
+      id: "sv-pest-001", name: "PestGuard Lanka", category: "pest_control",
+      specialization: "Termite control, cockroach/mosquito treatment, rodent management",
+      rating: 4.7, reviewCount: 198, experienceYears: 14,
+      coverageAreas: ["Colombo", "Gampaha", "Kalutara", "Kandy"],
+      pricingLKR: "Rs. 2,000 – 8,000 per treatment",
+      phone: "+94 77 *** ****", verified: true, responseTime: "Within 24 hours",
+    },
+    {
+      id: "sv-pest-002", name: "EcoSafe Pest Solutions", category: "pest_control",
+      specialization: "Eco-friendly treatments, bed bug removal",
+      rating: 4.4, reviewCount: 87, experienceYears: 6,
+      coverageAreas: ["Colombo", "Negombo"],
+      pricingLKR: "Rs. 3,000 – 10,000 per treatment",
+      phone: "+94 71 *** ****", verified: true, responseTime: "Scheduled",
+    },
+  ],
+  painting: [
+    {
+      id: "sv-paint-001", name: "ColorPro Painting Services", category: "painting",
+      specialization: "Interior & exterior painting, texture finishes, waterproofing",
+      rating: 4.6, reviewCount: 156, experienceYears: 11,
+      coverageAreas: ["Colombo", "Gampaha", "Kandy"],
+      pricingLKR: "Rs. 15 – 45 per sq ft",
+      phone: "+94 77 *** ****", verified: true, responseTime: "Scheduled",
+    },
+  ],
+  carpentry: [
+    {
+      id: "sv-carp-001", name: "Master Craft Carpentry", category: "carpentry",
+      specialization: "Custom furniture, door & window repairs, built-in wardrobes",
+      rating: 4.7, reviewCount: 121, experienceYears: 16,
+      coverageAreas: ["Colombo", "Gampaha", "Sri Jayawardenepura"],
+      pricingLKR: "Rs. 2,000 – 20,000 per job",
+      phone: "+94 77 *** ****", verified: true, responseTime: "By appointment",
+    },
+  ],
+  unknown: [],
+};
+
+/**
+ * Detect service category from user message.
+ */
+export function pillar5_detectServiceCategory(query: string): ServiceCategory {
+  const q = query.toLowerCase();
+  if (/electric|wiring|socket|plug|fuse|mcb|switch|light.*not work|power|short circuit/.test(q))
+    return "electrical";
