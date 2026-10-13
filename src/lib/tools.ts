@@ -113,3 +113,124 @@ export async function pillar1_createOrderLink(
   recipientDetail?: { name: string; phone: string; address: string; city: string },
   deliveryDate?: string,   // YYYY-MM-DD — passed through to kapruka_create_order
   giftMessage?: string     // optional gift message — passed as gift_message to MCP
+): Promise<KaprukaOrderResult | null> {
+  const result = await createOrder(productIdOrItems as any, quantityOrRecipient as any, recipientDetail as any, deliveryDate, giftMessage);
+  if (!result.success || !result.data) {
+    console.error("[Pillar1] createOrder failed:", result.error);
+    return null;
+  }
+  return result.data;
+}
+
+// ── Pillar 2 — Grasshoppers Logistics ─────────────────────────────────────
+
+/**
+ * Verify delivery availability to a Sri Lankan city on a given date.
+ */
+export async function pillar2_checkDelivery(
+  city: string,
+  date: string,
+  productId: string
+): Promise<KaprukaDeliveryResult | null> {
+  const result = await checkDelivery(city, date, productId);
+  if (!result.success || !result.data) {
+    console.error("[Pillar2] checkDelivery failed:", result.error);
+    return null;
+  }
+  return result.data;
+}
+
+/**
+ * Get live order tracking status and step timeline.
+ */
+export async function pillar2_trackOrder(
+  orderId: string
+): Promise<KaprukaTrackingResult | null> {
+  const result = await trackOrder(orderId);
+  if (!result.success || !result.data) {
+    console.error("[Pillar2] trackOrder failed:", result.error);
+    return null;
+  }
+  return result.data;
+}
+
+/**
+ * Search for valid Grasshoppers delivery cities by partial name.
+ */
+export async function pillar2_findCity(partialName: string): Promise<KaprukaCity[]> {
+  const result = await listDeliveryCities(partialName);
+  if (!result.success || !result.data) {
+    console.error("[Pillar2] listDeliveryCities failed:", result.error);
+    return [];
+  }
+  return result.data;
+}
+
+// ── Pillar 3 — Partner Central / SME ──────────────────────────────────────
+
+/**
+ * Search products with SME/local artisan prioritisation.
+ * Thin wrapper over Pillar 1 search with smeFirst = true.
+ */
+export async function pillar3_searchSMEProducts(
+  query: string,
+  options: { maxPriceLKR?: number; limit?: number; currency?: string } = {}
+): Promise<KaprukaProduct[]> {
+  return pillar1_searchProducts(query, { smeFirst: true, maxPriceLKR: options.maxPriceLKR, currency: options.currency });
+}
+
+
+
+// ── Pillar 5 — Services Platform ───────────────────────────────────────────
+
+export type ServiceCategory =
+  | "electrical"
+  | "plumbing"
+  | "ac_repair"
+  | "cleaning"
+  | "pest_control"
+  | "painting"
+  | "carpentry"
+  | "unknown";
+
+export interface ServiceProvider {
+  id: string;
+  name: string;
+  category: ServiceCategory;
+  specialization: string;
+  rating: number;        // 1–5
+  reviewCount: number;
+  experienceYears: number;
+  coverageAreas: string[];
+  pricingLKR: string;    // e.g. "Rs. 1,500 – 5,000 per visit"
+  phone: string;         // Masked for stub
+  verified: boolean;
+  responseTime: string;  // e.g. "Within 2 hours"
+}
+
+/** Stub service provider registry — realistic Sri Lankan service providers */
+const SERVICE_REGISTRY: Record<ServiceCategory, ServiceProvider[]> = {
+  electrical: [
+    {
+      id: "sv-elec-001", name: "Nimal Electrical Services", category: "electrical",
+      specialization: "Domestic wiring, MCB panels, fault diagnosis",
+      rating: 4.8, reviewCount: 142, experienceYears: 12,
+      coverageAreas: ["Colombo", "Gampaha", "Kalutara"],
+      pricingLKR: "Rs. 1,500 – 6,000 per visit",
+      phone: "+94 77 *** ****", verified: true, responseTime: "Within 2 hours",
+    },
+    {
+      id: "sv-elec-002", name: "Lanka Power Solutions", category: "electrical",
+      specialization: "Solar installations, 3-phase wiring, generator setups",
+      rating: 4.6, reviewCount: 89, experienceYears: 8,
+      coverageAreas: ["Colombo", "Kandy", "Galle"],
+      pricingLKR: "Rs. 2,000 – 15,000 per visit",
+      phone: "+94 71 *** ****", verified: true, responseTime: "Same day",
+    },
+    {
+      id: "sv-elec-003", name: "Suresh Home Electricals", category: "electrical",
+      specialization: "Plug repairs, fan/light fittings, socket replacement",
+      rating: 4.4, reviewCount: 56, experienceYears: 6,
+      coverageAreas: ["Colombo", "Nugegoda", "Maharagama"],
+      pricingLKR: "Rs. 800 – 3,000 per visit",
+      phone: "+94 76 *** ****", verified: false, responseTime: "Within 3 hours",
