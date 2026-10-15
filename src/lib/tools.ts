@@ -354,3 +354,108 @@ export function pillar5_detectServiceCategory(query: string): ServiceCategory {
   const q = query.toLowerCase();
   if (/electric|wiring|socket|plug|fuse|mcb|switch|light.*not work|power|short circuit/.test(q))
     return "electrical";
+  if (/plumb|pipe|leak|tap|toilet|flush|drain|water pump|tank/.test(q))
+    return "plumbing";
+  if (/ac|air con|air-con|cooling|hvac|refrigerant|gas refill|aircon/.test(q))
+    return "ac_repair";
+  if (/clean|dust|mop|vacuum|sofa clean|carpet|mattress clean/.test(q))
+    return "cleaning";
+  if (/pest|cockroach|termite|rat|mosquito|bed bug|ant infestation/.test(q))
+    return "pest_control";
+  if (/paint|repaint|wall color|exterior paint|primer/.test(q))
+    return "painting";
+  if (/carpent|furniture|door.*stuck|wardrobe|cabinet|wood|joiner/.test(q))
+    return "carpentry";
+  return "unknown";
+}
+
+export interface ServiceSearchResult {
+  category: ServiceCategory;
+  categoryLabel: string;
+  providers: ServiceProvider[];
+  needsCityInput: boolean;
+  cityPrompt?: string;
+}
+
+const CATEGORY_LABELS: Record<ServiceCategory, string> = {
+  electrical: "Electrical Repairs",
+  plumbing: "Plumbing Services",
+  ac_repair: "AC & HVAC Repair",
+  cleaning: "Home Cleaning",
+  pest_control: "Pest Control",
+  painting: "Painting Services",
+  carpentry: "Carpentry & Woodwork",
+  unknown: "Home Services",
+};
+
+/**
+ * Search stub service provider registry by category and city.
+ */
+export async function pillar5_searchServiceProviders(
+  category: ServiceCategory,
+  city?: string
+): Promise<ServiceSearchResult> {
+  const label = CATEGORY_LABELS[category] || "Home Services";
+
+  if (!city) {
+    return {
+      category,
+      categoryLabel: label,
+      providers: [],
+      needsCityInput: true,
+      cityPrompt: `To find verified ${label.toLowerCase()} technicians near you, please tell me your city or area in Sri Lanka. (e.g., Colombo, Kandy, Galle)`,
+    };
+  }
+
+  const cityLower = city.toLowerCase();
+  let providers = SERVICE_REGISTRY[category] || [];
+
+  // Filter by coverage area if city is provided
+  const filtered = providers.filter((p) =>
+    p.coverageAreas.some((area) => area.toLowerCase().includes(cityLower) || cityLower.includes(area.toLowerCase()))
+  );
+
+  // Fall back to all providers if no match (small registry)
+  if (filtered.length === 0 && providers.length > 0) {
+    // Return all but note the limited coverage
+    return {
+      category,
+      categoryLabel: label,
+      providers: providers.slice(0, 3),
+      needsCityInput: false,
+      cityPrompt: `Note: Coverage in "${city}" may be limited. Showing nearest available providers.`,
+    };
+  }
+
+  return {
+    category,
+    categoryLabel: label,
+    providers: filtered.length > 0 ? filtered.slice(0, 3) : providers.slice(0, 3),
+    needsCityInput: false,
+  };
+}
+
+// ── Legacy fallback (kept for QA intent) ──────────────────────────────────
+
+export interface SourcingCriteria {
+  category: string;
+  keywords: string[];
+  maxMOQ?: number;
+  maxPrice?: number;
+}
+
+/**
+ * Legacy requirement parser — still used for general QA intent keyword extraction.
+ */
+export function parseRequirements(message: string): SourcingCriteria {
+  const lowercase = message.toLowerCase();
+  const criteria: SourcingCriteria = { category: "general", keywords: [] };
+
+  const priceMatch = lowercase.match(/(?:rs\.?|lkr\.?|rupees?)\s*([\d,]+)/i) ||
+    lowercase.match(/under\s+([\d,]+)/i);
+  if (priceMatch) {
+    criteria.maxPrice = parseInt(priceMatch[1].replace(/,/g, ""), 10);
+  }
+
+  // Words that we want to explicitly skip (sourcing verbs, stopwords)
+  const skipWords = new Set([
