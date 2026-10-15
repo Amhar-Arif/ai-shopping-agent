@@ -459,3 +459,66 @@ export function parseRequirements(message: string): SourcingCriteria {
 
   // Words that we want to explicitly skip (sourcing verbs, stopwords)
   const skipWords = new Set([
+    "find", "show", "me", "want", "need", "get", "the", "and", "for", "with", 
+    "under", "below", "above", "max", "maximum", "min", "minimum", "less", "than", 
+    "please", "search", "list", "rs", "lkr", "rupee", "rupees", "usd", "dollar", 
+    "dollars", "price", "budget", "cost", "cheap", "expensive", "about", "around",
+    "buy", "purchase", "order", "shop", "shopping", "sourcing", "some", "any", 
+    "many", "few", "several", "lot", "lots", "can", "could", "would", "should",
+    "like", "have", "has", "had", "go", "going", "item", "items", "product", "products",
+    "you", "we"
+  ]);
+
+  // Strip punctuation and split into words
+  const cleanMessage = lowercase.replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?"']/g, " ");
+  const rawWords = cleanMessage.split(/\s+/).filter(Boolean);
+
+  const keywords = rawWords.filter((w) => {
+    // Length must be > 2
+    if (w.length <= 2) return false;
+    // Must not be in skipWords
+    if (skipWords.has(w)) return false;
+    // Must not be purely numeric
+    if (/^\d+$/.test(w)) return false;
+    return true;
+  });
+
+  criteria.keywords = keywords;
+  return criteria;
+}
+
+// ── Pillar 6 — Category Browse ────────────────────────────────────────────
+
+/**
+ * Browse a Kapruka category page by URL.
+ * Primary: scrapes the HTML page for product data.
+ * Fallback: if scraping fails or returns 0 results, searches via MCP.
+ */
+export async function pillar6_browseCategory(
+  categoryUrl: string,
+  categoryName: string,
+  options: { currency?: string, country?: string } = {}
+): Promise<KaprukaProduct[]> {
+  try {
+    const products = await scrapeProductsFromCategoryUrl(categoryUrl, { country: options.country });
+    if (products.length > 0) {
+      // Normalise scraped products to KaprukaProduct shape
+      return products.slice(0, 50).map((p) => ({
+        id: p.id,
+        name: p.name,
+        price: p.price,
+        currency: p.currency || "LKR",
+        imageUrl: p.imageUrl,
+        url: p.url,
+        inStock: p.inStock,
+        category: p.category || categoryName,
+        description: p.description,
+      }));
+    }
+    console.warn(`[Pillar6] Scrape returned 0 for "${categoryName}", falling back to MCP search`);
+    return await pillar1_searchProducts(categoryName, {});
+  } catch (err) {
+    console.error(`[Pillar6] Scrape failed for "${categoryName}":`, (err as Error).message);
+    return await pillar1_searchProducts(categoryName, {});
+  }
+}
