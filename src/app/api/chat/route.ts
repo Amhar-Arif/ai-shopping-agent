@@ -376,3 +376,192 @@ User query to classify: "${message}"`;
                   return {
                     term: obj.term.trim().toLowerCase(),
                     minPrice: typeof obj.minPrice === "number" ? obj.minPrice : null,
+                    maxPrice: typeof obj.maxPrice === "number" ? obj.maxPrice : null,
+                  };
+                }
+              }
+              return null;
+            })
+            .filter((x): x is SearchTermConfig => x !== null)
+            .slice(0, 3);
+        }
+        if (llmSearchTerms.length === 0 && parsed?.searchQuery && typeof parsed.searchQuery === "string") {
+          llmSearchTerms = [{ term: parsed.searchQuery.trim().toLowerCase(), minPrice: null, maxPrice: null }];
+        }
+
+        console.log(`[Intent] "${message.substring(0, 60)}" → ${intent} (isRelated: ${isRelated})`);
+      } catch (err) {
+        console.error("[Intent] classification failed:", (err as Error).message);
+      }
+    }
+
+    if (hasSelectedProducts) {
+      intent = "product";
+      isRelated = true;
+    }
+
+    // 7. Load checkout state and saved address
+    let checkoutState = await getCheckoutState(sessionId);
+
+    let allUserAddresses: any[] = [];
+    if (userId && userId !== "guest") {
+      try {
+        const userWithAddresses = await prisma.user.findUnique({
+          where: { id: userId },
+        });
+        if (userWithAddresses?.addresses && Array.isArray(userWithAddresses.addresses)) {
+          allUserAddresses = userWithAddresses.addresses;
+        }
+      } catch (err) {
+        console.warn("Failed to load user addresses for context:", err);
+      }
+    }
+    const savedAddressLabels = allUserAddresses.map((a: any) => a.label || a.type);
+    const savedAddr = allUserAddresses.find((a: any) => a.isDefault) || allUserAddresses[0] || null;
+
+    // Fetch products from the last assistant response to serve as contextual available products
+    let availableProducts: any[] = [];
+    try {
+      const msgs = await prisma.chatMessage.findMany({
+        where: {
+          sessionId,
+          role: "assistant",
+        },
+        orderBy: { createdAt: "desc" },
+        take: 5,
+      });
+      const lastAssistantMsg = msgs.find((m) => m.products !== null && m.products !== undefined);
+      if (lastAssistantMsg?.products) {
+        const parsed = typeof lastAssistantMsg.products === "string"
+          ? JSON.parse(lastAssistantMsg.products)
+          : lastAssistantMsg.products;
+        if (Array.isArray(parsed)) {
+          if (parsed.length > 0 && "products" in parsed[0]) {
+            // Product groups structure
+            availableProducts = parsed.flatMap((g: any) => g.products || []);
+          } else {
+            // Flat products array structure
+            availableProducts = parsed;
+          }
+        }
+      }
+    } catch (err) {
+      console.error("[route.ts] failed to fetch last assistant products:", err);
+    }
+
+    // Combine with any fetched selected products from request body
+    if (fetchedSelectedProducts.length > 0) {
+      for (const fp of fetchedSelectedProducts) {
+        (fp as any).isExplicitlySelected = true;
+        const existing = availableProducts.find(
+          (ap) => String(ap.id).trim().toLowerCase() === String(fp.id).trim().toLowerCase()
+        );
+        if (existing) {
+          existing.isExplicitlySelected = true;
+        } else {
+          availableProducts.push(fp);
+        }
+      }
+    }
+
+    // 8. Call Router Agent (Intent / Checkout state switch)
+    let routerDecision: RouterDecision = { action: "shop", reason: "Fallback logic hit" };
+    if (!ai) {
+      if (hasSelectedProducts && /order/i.test(message)) routerDecision.action = "checkout_start";
+      else routerDecision.action = "shop";
+    } else if (checkoutState) {
+      // Fallback checkout_continue if AI routing fails but checkout active
+      routerDecision = { action: "checkout_continue", reason: "No AI — fallback checkout_continue" };
+    }
+
+    if (ai) {
+      routerDecision = await routerAgent(message, historySnippet, checkoutState, intent, ai, config.gemini.fastModel, savedAddressLabels, availableProducts);
+    }
+
+    // 9. Build SSE stream
+    const stream = new ReadableStream({
+      async start(controller) {
+        const send = (payload: Record<string, unknown>) => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+        };
+
+        if (isAgeRestricted) {
+          send({ type: "age_verification_required" });
+        }
+
+        // ── Helper: stream text word by word ──────────────────────────────
+        const streamWords = async (text: string) => {
+          const words = text.split(" ");
+          for (let i = 0; i < words.length; i++) {
+            send({ type: "text", content: words[i] + (i === words.length - 1 ? "" : " ") });
+            await new Promise((r) => setTimeout(r, 22));
+          }
+        };
+
+        // ── Helper: geocode a free-form location text ──────────────────────
+        const geocodeLocation = async (
+          locationText: string
+        ): Promise<{ lat: number; lng: number; formattedAddress: string; label: string } | null> => {
+          const mapsKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
+          if (!mapsKey) return null;
+          try {
+            const geoUrl = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(
+              locationText + ", Sri Lanka"
+            )}&region=lk&key=${mapsKey}`;
+            const geoRes = await fetch(geoUrl);
+            if (!geoRes.ok) return null;
+            const geoData = await geoRes.json();
+            if (geoData.status !== "OK" || !geoData.results?.[0]) return null;
+            const result = geoData.results[0];
+            const { lat, lng } = result.geometry.location;
+            const formattedAddress = result.formatted_address;
+            const comps = result.address_components || [];
+            const label =
+              comps.find((c: any) => c.types.includes("locality"))?.long_name ||
+              comps.find((c: any) => c.types.includes("administrative_area_level_3"))?.long_name ||
+              formattedAddress.split(",")[0];
+            return { lat, lng, formattedAddress, label };
+          } catch {
+            return null;
+          }
+        };
+
+        // ── Helper: save assistant message with order step to DB ──────────
+        const saveOrderMessage = async (
+          text: string,
+          orderFlowStepPayload: Record<string, unknown>
+        ) => {
+          await prisma.chatMessage.create({
+            data: {
+              sessionId,
+              role: "assistant",
+              content: text,
+              thoughtProcess: JSON.stringify({
+                steps: [
+                  {
+                    step: "order_agent",
+                    status: "completed",
+                    content: `Phase: ${orderFlowStepPayload.phase}`,
+                    durationMs: 0,
+                  },
+                ],
+                intent: "product",
+                orderFlowStep: orderFlowStepPayload,
+              }),
+            },
+          });
+        };
+
+        // ── Helper: load user cart from DB ────────────────────────────────
+        const loadUserCart = async (): Promise<any[]> => {
+          const currentUserId = session?.userId || userId || "guest";
+          try {
+            const userWithCart = await (prisma.user as any).findUnique({
+              where: { id: currentUserId },
+            });
+            if (!userWithCart?.cart) return [];
+            const cartObj =
+              typeof userWithCart.cart === "string"
+                ? JSON.parse(userWithCart.cart as string)
+                : (userWithCart.cart as Record<string, any[]>);
+            if (cartObj && typeof cartObj === "object" && !Array.isArray(cartObj)) {
