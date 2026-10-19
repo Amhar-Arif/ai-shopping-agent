@@ -565,3 +565,192 @@ User query to classify: "${message}"`;
                 ? JSON.parse(userWithCart.cart as string)
                 : (userWithCart.cart as Record<string, any[]>);
             if (cartObj && typeof cartObj === "object" && !Array.isArray(cartObj)) {
+              return cartObj[sessionId] || [];
+            }
+            return [];
+          } catch {
+            return [];
+          }
+        };
+
+        // ── Helper: save cart to DB ────────────────────────────────────────
+        const saveUserCart = async (cartItems: any[]) => {
+          const currentUserId = session?.userId || userId || "guest";
+          try {
+            const userWithCart = await (prisma.user as any).findUnique({
+              where: { id: currentUserId },
+            });
+            let cartObj: Record<string, any[]> = {};
+            if (userWithCart?.cart) {
+              const parsed =
+                typeof userWithCart.cart === "string"
+                  ? JSON.parse(userWithCart.cart as string)
+                  : userWithCart.cart;
+              if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                cartObj = parsed;
+              }
+            }
+            cartObj[sessionId] = cartItems;
+            await (prisma.user as any).update({
+              where: { id: currentUserId },
+              data: { cart: cartObj },
+            });
+          } catch (err) {
+            console.error("[saveUserCart] failed:", err);
+          }
+        };
+
+        // ══════════════════════════════════════════════════════════════════
+        // ROUTING — Switch on Router Agent decision
+        // ══════════════════════════════════════════════════════════════════
+
+        let action = routerDecision.action;
+
+        // ── Action: checkout_cancel ────────────────────────────────────────
+        if (action === "checkout_cancel") {
+          send({ type: "thought", step: "order_agent", status: "running", content: "Cancelling checkout..." });
+          await clearCheckoutState(sessionId);
+          await saveUserCart([]);
+
+          const ofs = { phase: "cancelled", cartItems: [] };
+          send({ type: "order_flow_step", ...ofs });
+          send({ type: "thought", step: "order_agent", status: "completed", content: "Checkout cancelled.", durationMs: 0 });
+
+          const t = "No problem! I've cancelled your checkout and cleared your cart. Let me know whenever you'd like to search for something!";
+          await streamWords(t);
+          await saveOrderMessage(t, ofs);
+          controller.close();
+          return;
+        }
+
+        // ── Action: checkout_start ─────────────────────────────────────────
+        if (action === "checkout_start") {
+          let currentCart = await loadUserCart();
+
+          // Merge selected products from UI buttons
+          if (fetchedSelectedProducts.length > 0) {
+            for (const p of fetchedSelectedProducts as any[]) {
+              const existingIdx = currentCart.findIndex((item) =>
+                String(item.id).trim().toLowerCase() === String(p.id).trim().toLowerCase() ||
+                String(item.name).trim().toLowerCase() === String(p.name).trim().toLowerCase()
+              );
+              if (existingIdx === -1) {
+                currentCart.push({
+                  id: String(p.id),
+                  name: p.name || p.title || "Kapruka Product",
+                  price: p.price || 0,
+                  quantity: 1,
+                  imageUrl: p.imageUrl || p.image,
+                  inStock: p.inStock !== false,
+                });
+              }
+            }
+            await saveUserCart(currentCart);
+          }
+
+          if (currentCart.length === 0) {
+            const ofs = { phase: "qty_ask", cartItems: [] };
+            send({ type: "order_flow_step", ...ofs });
+            const t = "Your cart is currently empty. Please select products from the search results and click 'Add to Cart' first!";
+            await streamWords(t);
+            await saveOrderMessage(t, ofs);
+            controller.close();
+            return;
+          }
+
+          // Stock check
+          send({ type: "thought", step: "checking_stock", status: "running", content: `Checking stock for ${currentCart.length} item(s)...` });
+          const freshCart = await Promise.all(
+            currentCart.map(async (item) => {
+              const fresh = await pillar1_getProductDetails(item.id).catch(() => null as any);
+              return {
+                ...item,
+                inStock: fresh ? fresh.inStock !== false : item.inStock,
+                stockQty: fresh ? (fresh.stockCount ?? undefined) : undefined,
+              };
+            })
+          );
+          currentCart = freshCart;
+          await saveUserCart(currentCart);
+          send({ type: "thought", step: "checking_stock", status: "completed", content: "Stock check complete.", durationMs: 0 });
+
+          const outOfStockItems = currentCart.filter((item) => !item.inStock);
+          if (outOfStockItems.length > 0) {
+            const names = outOfStockItems.map((i) => `**${i.name}**`).join(", ");
+            const ofs = { phase: "out_of_stock", cartItems: currentCart };
+            send({ type: "order_flow_step", ...ofs });
+            const t = `Sorry, some items are currently out of stock: ${names}. Please remove them or choose different products!`;
+            await streamWords(t);
+            await saveOrderMessage(t, ofs);
+            controller.close();
+            return;
+          }
+
+          // Save checkout session state
+          const existingCheckoutState = await getCheckoutState(sessionId);
+          const newCheckoutState: CheckoutState = {
+            phase: "qty_ask",
+            cartItems: currentCart,
+            savedAddress: savedAddr ?? undefined,
+            confirmedAddress: existingCheckoutState?.confirmedAddress,
+            deliveryDate: existingCheckoutState?.deliveryDate,
+            personalMessage: existingCheckoutState?.personalMessage,
+          };
+          await saveCheckoutState(sessionId, newCheckoutState);
+
+          const total = currentCart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+          const ofs = { phase: "qty_ask", cartItems: currentCart, savedAddress: savedAddr };
+          send({ type: "order_flow_step", ...ofs });
+          const t = `I've loaded your cart for checkout 📦 You have **${currentCart.length} item(s)** (Subtotal: Rs. ${total.toLocaleString()}). Please confirm the quantities and click next when ready.`;
+          await streamWords(t);
+          await saveOrderMessage(t, ofs);
+          controller.close();
+          return;
+        }
+
+        // ── Action: checkout_start_with_address ────────────────────────────
+        if (action === "checkout_start_with_address") {
+          let currentCart = await loadUserCart();
+
+          // Merge selected products
+          if (fetchedSelectedProducts.length > 0) {
+            for (const p of fetchedSelectedProducts as any[]) {
+              const existingIdx = currentCart.findIndex((item) =>
+                String(item.id).trim().toLowerCase() === String(p.id).trim().toLowerCase() ||
+                String(item.name).trim().toLowerCase() === String(p.name).trim().toLowerCase()
+              );
+              if (existingIdx === -1) {
+                currentCart.push({
+                  id: String(p.id),
+                  name: p.name || p.title || "Kapruka Product",
+                  price: p.price || 0,
+                  quantity: 1, // Skip qty_ask, use 1 by default
+                  imageUrl: p.imageUrl || p.image,
+                  inStock: p.inStock !== false,
+                });
+              }
+            }
+            await saveUserCart(currentCart);
+          }
+
+          if (currentCart.length === 0) {
+            const ofs = { phase: "qty_ask", cartItems: [] };
+            send({ type: "order_flow_step", ...ofs });
+            const t = "Your cart is currently empty. Please select products from the search results first!";
+            await streamWords(t);
+            await saveOrderMessage(t, ofs);
+            controller.close();
+            return;
+          }
+
+          // Extract label and quantities from the prompt via LLM
+          send({ type: "thought", step: "intent_routing", status: "running", content: "Extracting delivery address and quantities..." });
+
+          let matchedAddress = savedAddr;
+          if (ai) {
+            const cartContext = currentCart.map((item: any) => `- ID: ${item.id}, Name: ${item.name}`).join("\n");
+            const extractPrompt = `You are extracting information from a user's fast-checkout request.
+User message: "${message}"
+
+Current Cart Items:
+${cartContext}
