@@ -754,3 +754,192 @@ User message: "${message}"
 
 Current Cart Items:
 ${cartContext}
+
+Task:
+1. Extract the address label mentioned in the message and match it against one of these known labels: [${savedAddressLabels.map((l: string) => `"${l}"`).join(", ")}]. If none matches, set "label" to "NOT FOUND".
+2. If the user specifies quantities for any of the items, extract them as a map of "item_id": quantity. For example, if they say "2 of the cakes" and the cake ID is 123, return { "123": 2 }.
+
+Respond ONLY with valid JSON matching this schema:
+{
+  "label": "string",
+  "quantities": { "string_item_id": number }
+}`;
+            try {
+              const res = await ai.models.generateContent({
+                model: config.gemini.fastModel,
+                contents: extractPrompt,
+                config: { responseMimeType: "application/json" }
+              });
+              const rawText = (res.text || "{}").trim();
+              const parsed = JSON.parse(rawText);
+
+              if (parsed.label && parsed.label !== "NOT FOUND") {
+                const found = allUserAddresses.find((a: any) => (a.label || a.type).toLowerCase() === parsed.label.toLowerCase());
+                if (found) matchedAddress = found;
+              }
+
+              // Apply extracted quantities to the cart
+              if (parsed.quantities && typeof parsed.quantities === "object") {
+                currentCart = currentCart.map((item) => {
+                  const newQty = parsed.quantities[item.id];
+                  if (typeof newQty === "number" && newQty > 0) {
+                    return { ...item, quantity: newQty };
+                  }
+                  return item;
+                });
+                await saveUserCart(currentCart);
+              }
+            } catch (err) {
+              console.warn("Failed to extract address label and quantities", err);
+            }
+          }
+
+          send({ type: "thought", step: "intent_routing", status: "completed", content: `Matched address: ${matchedAddress ? (matchedAddress as any).label || (matchedAddress as any).type : "Default"}`, durationMs: 0 });
+
+          // Validate that the matched address has a valid Kapruka delivery city
+          const isCityValid = matchedAddress && matchedAddress.city && KAPRUKA_CITIES_SET.has(matchedAddress.city);
+
+          if (isCityValid) {
+            // Fast-track to delivery_date_ask (skips delivery_ask, user already confirmed address)
+            const existingCheckoutState = await getCheckoutState(sessionId);
+            const newCheckoutState: CheckoutState = {
+              phase: "delivery_date_ask",
+              cartItems: currentCart,
+              savedAddress: savedAddr ?? undefined,
+              confirmedAddress: mapToSavedAddress(matchedAddress) as any,
+              deliveryDate: existingCheckoutState?.deliveryDate,
+              personalMessage: existingCheckoutState?.personalMessage,
+              confirmedQty: currentCart.reduce((sum, item) => sum + item.quantity, 0),
+            };
+            await saveCheckoutState(sessionId, newCheckoutState);
+
+            const ofs = { phase: "delivery_date_ask", cartItems: currentCart, savedAddress: savedAddr, confirmedAddress: mapToSavedAddress(matchedAddress) };
+            send({ type: "order_flow_step", ...ofs });
+
+            const t = `Got it! I've added the item(s) to your cart and set the delivery to your **${(matchedAddress as any)?.label || (matchedAddress as any)?.type || "saved address"}**. When would you like it delivered? Pick a date below, and feel free to add a personal message!`;
+            await streamWords(t);
+            await saveOrderMessage(t, ofs);
+            controller.close();
+            return;
+          } else {
+            // Force delivery_ask phase to let user select/configure a valid address
+            const newCheckoutState: CheckoutState = {
+              phase: "delivery_ask",
+              cartItems: currentCart,
+              savedAddress: savedAddr ?? undefined,
+              confirmedQty: currentCart.reduce((sum, item) => sum + item.quantity, 0),
+            };
+            await saveCheckoutState(sessionId, newCheckoutState);
+
+            const ofs = { phase: "delivery_ask", cartItems: currentCart, savedAddress: savedAddr, savedAddresses: allUserAddresses };
+            send({ type: "order_flow_step", ...ofs });
+
+            const t = `I've added the item(s) to your cart, but I noticed your address does not have a verified Kapruka delivery city. Please confirm or select your delivery address below:`;
+            await streamWords(t);
+            await saveOrderMessage(t, ofs);
+            controller.close();
+            return;
+          }
+        }
+
+        // ── Action: cart_modify ────────────────────────────────────────────
+        if (action === "cart_modify" && checkoutState) {
+          send({ type: "thought", step: "cart_agent", status: "running", content: "Cart Modifier Agent: understanding your request..." });
+
+          const currentCart = await loadUserCart();
+
+          let modification: CartModification = {
+            type: "remove" as any,
+            itemId: null,
+            itemName: null,
+            newQty: null,
+            itemsToAdd: null,
+            responseText: "Your cart has been updated.",
+            updatedCart: currentCart,
+          };
+
+          if (ai) {
+            modification = await cartModifierAgent(message, currentCart, availableProducts, ai, config.gemini.fastModel);
+          }
+
+          send({ type: "thought", step: "cart_agent", status: "completed", content: `Cart: ${modification.type} ${modification.type === "add" ? `${modification.itemsToAdd?.length ?? 0} item(s)` : `"${modification.itemName}"`}`, durationMs: 0 });
+
+          // Fallback: If user tried to add items but none were matched in availableProducts,
+          // it means they want to add a new product not currently loaded.
+          // Pause checkout and perform a product search instead of failing the cart modification.
+          if (modification.type === "add" && (!modification.itemsToAdd || modification.itemsToAdd.length === 0)) {
+            console.log("[route.ts] cart_modify 'add' returned 0 items. Overriding to checkout_pause to search for the product.");
+            action = "checkout_pause";
+            intent = "product";
+          } else {
+            // Apply and persist
+            await saveUserCart(modification.updatedCart);
+
+            // Update the checkout session's cartItems too
+            if (checkoutState) {
+              let nextPhase = checkoutState.phase;
+              let resetConfirmedQty = checkoutState.confirmedQty;
+
+              // Reset checkout phase to qty_ask for all cart modifications so user can verify
+              if (modification.type === "add" || modification.type === "remove" || modification.type === "update_qty") {
+                nextPhase = "qty_ask";
+                resetConfirmedQty = undefined;
+              }
+
+              const updatedState: CheckoutState = {
+                ...checkoutState,
+                cartItems: modification.updatedCart,
+                phase: nextPhase,
+                confirmedQty: resetConfirmedQty,
+              };
+
+              if (modification.updatedCart.length === 0) {
+                // Cart is now empty — cancel checkout
+                await clearCheckoutState(sessionId);
+                const ofs = { phase: "cancelled", cartItems: [] };
+                send({ type: "order_flow_step", ...ofs });
+                await streamWords("Your cart is now empty. Checkout has been cancelled. Feel free to search for more products!");
+                await saveOrderMessage("Your cart is now empty. Checkout has been cancelled. Feel free to search for more products!", ofs);
+                controller.close();
+                return;
+              } else {
+                await saveCheckoutState(sessionId, updatedState);
+                // Update the UI checkout card with new cart
+                const ofs = {
+                  phase: updatedState.phase,
+                  cartItems: modification.updatedCart,
+                  savedAddress: updatedState.savedAddress,
+                  confirmedQuantity: updatedState.confirmedQty,
+                  confirmedAddress: updatedState.confirmedAddress,
+                  geocodedLocation: updatedState.geocodedLocation,
+                  paymentMethod: updatedState.paymentMethod,
+                };
+                send({ type: "order_flow_step", ...ofs });
+              }
+            }
+
+            await streamWords(modification.responseText);
+            await prisma.chatMessage.create({
+              data: {
+                sessionId,
+                role: "assistant",
+                content: modification.responseText,
+                thoughtProcess: JSON.stringify({
+                  steps: [{ step: "cart_agent", status: "completed", content: `Cart modified: ${modification.type}`, durationMs: 0 }],
+                  intent: "product",
+                  orderFlowStep: checkoutState
+                    ? {
+                        phase: (modification.type === "add" || modification.type === "remove" || modification.type === "update_qty") ? "qty_ask" : checkoutState.phase,
+                        cartItems: modification.updatedCart,
+                        savedAddress: checkoutState.savedAddress,
+                        confirmedQuantity: (modification.type === "add" || modification.type === "remove" || modification.type === "update_qty") ? undefined : checkoutState.confirmedQty,
+                        confirmedAddress: checkoutState.confirmedAddress,
+                        geocodedLocation: checkoutState.geocodedLocation,
+                        paymentMethod: checkoutState.paymentMethod,
+                      }
+                    : undefined,
+                }),
+              },
+            });
+            controller.close();
+            return;
