@@ -943,3 +943,192 @@ Respond ONLY with valid JSON matching this schema:
             });
             controller.close();
             return;
+          }
+        }
+
+        // ── Action: checkout_continue ──────────────────────────────────────
+        if (action === "checkout_continue" && checkoutState) {
+          send({ type: "thought", step: "order_agent", status: "running", content: `Order Agent: processing phase "${checkoutState.phase}"...` });
+
+          // ── Phase 3: Sync live cart into checkoutState before every agent call ──
+          // Silent Add-to-Cart actions (or deletions) done from the UI write to
+          // User.cart[sessionId] directly. Re-read it here so the orderAgent always sees
+          // the latest cart, not a stale snapshot.
+          const liveCart = await loadUserCart();
+          const liveCartStr = JSON.stringify(liveCart);
+          const checkoutCartStr = JSON.stringify(checkoutState.cartItems);
+          if (liveCartStr !== checkoutCartStr) {
+            // Cart changed — update the CheckoutSession snapshot and re-save.
+            checkoutState = { ...checkoutState, cartItems: liveCart };
+            await saveCheckoutState(sessionId, checkoutState);
+          }
+
+          let agentOutput = {
+            nextPhase: "stay" as any,
+            stay: true,
+            extractedData: {} as any,
+            responseText: "I didn't quite catch that. Could you please clarify?",
+            requiresGeocode: false,
+            requiresOrderPlace: false,
+            requiresDeliveryCheck: false,
+          };
+
+          let bypassedAI = false;
+          if (checkoutState.phase === "delivery_ask" && / address selected$/i.test(message.trim())) {
+            const labelMatch = message.match(/^(.+) address selected$/i);
+            if (labelMatch) {
+               const label = labelMatch[1].trim();
+               const found = allUserAddresses.find((a: any) =>
+                 (a.label?.toLowerCase() === label.toLowerCase()) ||
+                 (a.type?.toLowerCase() === label.toLowerCase()) ||
+                 (a.recipientName?.toLowerCase() === label.toLowerCase()) ||
+                 ((a as any).name?.toLowerCase() === label.toLowerCase())
+               );
+               if (found) {
+                 bypassedAI = true;
+                 agentOutput = {
+                   nextPhase: "delivery_date_ask",
+                   stay: false,
+                   extractedData: { usesSavedAddress: true, selectedAddressId: found.id },
+                   responseText: "When would you like your order delivered? Pick a date below, and feel free to add a personal message!",
+                   requiresGeocode: false,
+                   requiresOrderPlace: false,
+                   requiresDeliveryCheck: false,
+                 };
+               }
+            }
+          }
+
+          if (checkoutState.phase === "payment_ask") {
+            if (message.trim() === "I'll pay cash on delivery") {
+              bypassedAI = true;
+              agentOutput = {
+                nextPhase: "confirmed",
+                stay: false,
+                extractedData: { paymentMethod: "cod" },
+                responseText: "Placing your order...",
+                requiresGeocode: false,
+                requiresOrderPlace: true,
+                requiresDeliveryCheck: false,
+              };
+            } else if (message.trim() === "I want to pay by card online") {
+              bypassedAI = true;
+              agentOutput = {
+                nextPhase: "confirmed",
+                stay: false,
+                extractedData: { paymentMethod: "card" },
+                responseText: "Placing your order...",
+                requiresGeocode: false,
+                requiresOrderPlace: true,
+                requiresDeliveryCheck: false,
+              };
+            }
+          }
+
+          if (ai && !bypassedAI) {
+            agentOutput = await orderAgent(message, checkoutState, ai, config.gemini.fastModel);
+          }
+
+
+          send({ type: "thought", step: "order_agent", status: "completed", content: `Phase transition: ${checkoutState.phase} → ${agentOutput.nextPhase}`, durationMs: 0 });
+
+          // Apply extracted data to checkout state
+          let updatedState: CheckoutState = { ...checkoutState };
+
+          const { extractedData } = agentOutput;
+
+          if (extractedData.quantity) {
+            updatedState.confirmedQty = extractedData.quantity;
+          }
+          if (extractedData.updatedCartItems) {
+            updatedState.cartItems = extractedData.updatedCartItems;
+            await saveUserCart(extractedData.updatedCartItems);
+          }
+
+          if (extractedData.usesSavedAddress === true && savedAddr) {
+            updatedState.confirmedAddress = mapToSavedAddress(savedAddr);
+          }
+          if (extractedData.selectedAddressId) {
+            const found = allUserAddresses.find((a: any) => a.id === extractedData.selectedAddressId);
+            if (found) updatedState.confirmedAddress = mapToSavedAddress(found);
+          }
+          if (extractedData.paymentMethod) {
+            updatedState.paymentMethod = extractedData.paymentMethod;
+          }
+          // Persist delivery date + personal message from delivery_date_ask phase
+          if (extractedData.deliveryDate) {
+            updatedState.deliveryDate = extractedData.deliveryDate;
+          }
+          if (extractedData.personalMessage !== undefined && extractedData.personalMessage !== null) {
+            updatedState.personalMessage = extractedData.personalMessage || undefined;
+          }
+
+          // Determine the actual next phase
+          let nextPhase = agentOutput.stay ? checkoutState.phase : agentOutput.nextPhase;
+
+          // Fast-track checkout transition when adding items to an active session
+          if (!agentOutput.stay && checkoutState.phase === "qty_ask" && nextPhase === "delivery_ask" && updatedState.confirmedAddress) {
+            if (updatedState.deliveryDate) {
+              nextPhase = "payment_ask";
+              (agentOutput as any).requiresDeliveryCheck = true;
+            } else {
+              nextPhase = "delivery_date_ask";
+              agentOutput.responseText = "Quantities confirmed! Since I already have your delivery address, when would you like this delivered? Please select a date below, and feel free to add a personal message.";
+            }
+          }
+
+          updatedState.phase = nextPhase;
+
+          // Handle map_open confirmation (LEGACY fallback)
+          if (checkoutState.phase === "map_open" && /^confirm location:/i.test(message.trim())) {
+            const locationMatch = message.match(/confirm location:\s*(.+),\s*([^,]+)$/i);
+            if (locationMatch) {
+              updatedState.confirmedAddress = {
+                name: savedAddr?.name || "Customer",
+                phone: savedAddr?.phone || "",
+                address: locationMatch[1].trim(),
+                city: locationMatch[2].trim(),
+              };
+            }
+          }
+
+          // Handle new_address_form confirmation
+          if (checkoutState.phase === "new_address_form" && /^new address confirmed:/i.test(message.trim())) {
+            const parts = message.replace(/^new address confirmed:\s*/i, "").split("|");
+            if (parts.length >= 4) {
+              const name = parts[0].trim();
+              const phone = parts[1].trim();
+              const address = parts[2].trim();
+              const city = parts[3].trim();
+
+              updatedState.confirmedAddress = {
+                name,
+                phone,
+                address,
+                city,
+              };
+
+              // Automatically save this new address to the user's profile
+              const currentUserId = session?.userId || userId || "guest";
+              try {
+                const userRec = await (prisma.user as any).findUnique({ where: { id: currentUserId }, select: { addresses: true } });
+                let existingAddrs: any[] = [];
+                if (userRec?.addresses) {
+                  existingAddrs = typeof userRec.addresses === "string" ? JSON.parse(userRec.addresses) : userRec.addresses;
+                  if (!Array.isArray(existingAddrs)) existingAddrs = [];
+                }
+
+                const newAddrId = crypto.randomUUID();
+                const newAddr = {
+                  id: newAddrId,
+                  type: "custom",
+                  label: name.split(" ")[0] + "'s Address", // custom label based on recipient
+                  recipientName: name,
+                  phone: phone,
+                  addressLine: address,
+                  city: city,
+                  isDefault: existingAddrs.length === 0,
+                };
+
+                existingAddrs.push(newAddr);
+
