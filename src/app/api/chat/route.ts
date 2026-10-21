@@ -1321,3 +1321,192 @@ Respond ONLY with valid JSON matching this schema:
             const subtotalLKR = cartItems.reduce((sum: number, item: any) => sum + item.price * item.quantity, 0);
             const totalLKR = subtotalLKR + (updatedState.deliveryFeeLKR || 0);
             const itemsListStr = cartItems.map((i: any) => `${i.quantity}x **${i.name}**`).join(", ");
+
+            let confirmationText = "";
+            if (orderFailed) {
+              confirmationText = `We encountered an issue placing your order for ${itemsListStr}. Please try again later.`;
+            } else if (updatedState.paymentMethod === "cod") {
+              confirmationText = `Your order for ${itemsListStr} is confirmed! 🎉 Our courier will deliver and collect **Rs. ${totalLKR.toLocaleString()}** in cash on arrival.`;
+            } else {
+              confirmationText = `Your order for ${itemsListStr} is confirmed! 🎉 Complete the payment via the secure link below to finalise your order.`;
+            }
+
+            const cs = {
+              phase: "confirmed" as const,
+              cartItems,
+              confirmedAddress: updatedState.confirmedAddress,
+              paymentMethod: updatedState.paymentMethod,
+              checkoutUrl,
+              orderId: orderFailed ? null : orderId, // Ensure it's null on failure
+              deliveryDate: updatedState.deliveryDate,
+              personalMessage: updatedState.personalMessage,
+              deliveryCheckResult: updatedState.deliveryFeeLKR ? {
+                city: updatedState.confirmedAddress?.city || "",
+                canDeliver: true,
+                flatRateLKR: updatedState.deliveryFeeLKR,
+              } : undefined,
+            };
+            send({ type: "order_flow_step", ...cs });
+            await streamWords(confirmationText);
+            await saveOrderMessage(confirmationText, cs);
+            controller.close();
+            return;
+          }
+
+          // Save updated state (phase advanced)
+          if (!agentOutput.requiresOrderPlace) {
+            await saveCheckoutState(sessionId, updatedState);
+          }
+
+          // Build the SSE order_flow_step packet for the UI
+          const ofs: Record<string, unknown> = {
+            phase: updatedState.phase,
+            cartItems: updatedState.cartItems,
+            savedAddress: updatedState.savedAddress,
+            savedAddresses: allUserAddresses, // NEW: pass full list for delivery_ask
+            confirmedQuantity: updatedState.confirmedQty,
+            confirmedAddress: updatedState.confirmedAddress,
+            geocodedLocation: updatedState.geocodedLocation,
+            paymentMethod: updatedState.paymentMethod,
+            deliveryDate: updatedState.deliveryDate,
+            personalMessage: updatedState.personalMessage,
+            deliveryCheckResult: updatedState.deliveryFeeLKR ? {
+              city: updatedState.confirmedAddress?.city || "",
+              canDeliver: true,
+              flatRateLKR: updatedState.deliveryFeeLKR,
+            } : undefined,
+          };
+          if (updatedState.product) ofs.product = updatedState.product;
+          send({ type: "order_flow_step", ...ofs });
+
+          await streamWords(agentOutput.responseText);
+          await saveOrderMessage(agentOutput.responseText, ofs);
+          controller.close();
+          return;
+        }
+
+        // ── Action: checkout_pause ─────────────────────────────────────────
+        // Falls through to the normal shop flow below, but with checkout context
+        // injected into the LLM prompt so the agent knows checkout is paused.
+
+        // ── Action: shop (+ checkout_pause) ───────────────────────────────
+        // Everything below is the UNCHANGED product search / delivery / services / QA flow.
+
+        if (!isRelated) {
+          send({ type: "thought", step: "intent_routing", status: "completed", content: "Checking query appropriateness...", durationMs: 0 });
+
+          const refusalText = BUDDY_OFFTOPIC_REFUSAL;
+          const words = refusalText.split(" ");
+          for (let i = 0; i < words.length; i++) {
+            send({ type: "text", content: words[i] + (i === words.length - 1 ? "" : " ") });
+            await new Promise((r) => setTimeout(r, 40));
+          }
+
+          await prisma.chatMessage.create({
+            data: {
+              sessionId: sessionId,
+              role: "assistant",
+              content: refusalText,
+              thoughtProcess: JSON.stringify({
+                steps: [{ step: "intent_routing", status: "completed", content: "Query filtered by guardrails.", durationMs: 0 }],
+                intent: "qa",
+              }),
+            },
+          });
+
+          controller.close();
+          return;
+        }
+
+        const steps: Array<{ step: string; status: string; content: string; durationMs: number }> = [];
+        let products: KaprukaProduct[] = [];
+        let productGroups: Array<{ title: string; products: KaprukaProduct[] }> = [];
+        let fullResponseText = "";
+        let groundingSourcesList: Array<{ title: string; uri: string }> = [];
+        let pastOrdersContext = "";
+        let deliveryContext = "";
+        let trackingContext = "";
+        let serviceContext = "";
+        let criteria: any = null;
+
+        // ── Pillar 6: Category Browse ──────────────────────────────
+        if (intent === "category_browse" && ai) {
+          send({ type: "thought", step: "intent_routing", status: "completed", content: "Identified as: Category Browse.", durationMs: 0 });
+          send({ type: "thought", step: "category_browse", status: "running", content: "Fetching product categories..." });
+          const tCat = Date.now();
+          const categoryTree = await getCachedCategories();
+
+          if (categoryTree.length > 0) {
+            const agentDecision = await categoryBrowseAgent(
+              message,
+              categoryTree,
+              historySnippet,
+              ai,
+              config.gemini.fastModel
+            );
+
+            if (agentDecision.categoryGroups && agentDecision.categoryGroups.length > 0) {
+              const groups: { title: string; products: KaprukaProduct[] }[] = [];
+              let totalScraped = 0;
+
+              for (const group of agentDecision.categoryGroups) {
+                const urlsToScrape = group.categories.map(c => ({
+                  url: c.url,
+                  label: c.subcategory !== "Main Category Page" ? c.subcategory : c.mainCategory
+                }));
+
+                const scrapedResults = await scrapeMultipleCategoryUrls(urlsToScrape, 3, 150, { country: country });
+
+                // Merge and deduplicate products within this semantic group
+                const mergedProducts: KaprukaProduct[] = [];
+                const seenIds = new Set<string>();
+                for (const result of scrapedResults) {
+                  for (const p of result.products) {
+                    if (!seenIds.has(p.id)) {
+                      seenIds.add(p.id);
+                      p.currency = currency || p.currency || "LKR";
+                      mergedProducts.push(p as any);
+                    }
+                  }
+                }
+
+                if (mergedProducts.length > 0) {
+                   let validatedProducts = mergedProducts;
+                   if (ai) {
+                     send({ type: "thought", step: "validating_relevance", term: group.groupName, status: "running", content: `Validating ${mergedProducts.length} picked products from ${group.groupName}...` });
+                     const tVal = Date.now();
+                     validatedProducts = await llmValidateRelevance(mergedProducts, message, ai, config.gemini.fastModel);
+                     const discarded = mergedProducts.length - validatedProducts.length;
+                     send({ type: "thought", step: "validating_relevance", term: group.groupName, status: "completed", content: discarded > 0 ? `Relevance check: ✓ kept ${validatedProducts.length}, removed ${discarded}.` : `All ${validatedProducts.length} passed ✓`, durationMs: Date.now() - tVal });
+                   }
+
+                   if (validatedProducts.length > 0) {
+                     groups.push({ title: group.groupName, products: validatedProducts });
+                     totalScraped += validatedProducts.length;
+                   }
+                }
+              }
+
+              if (groups.length > 0) {
+                productGroups = groups;
+                products = groups.flatMap((g) => g.products);
+
+                const stepCat = { step: "category_browse", status: "completed", content: `Found ${totalScraped} products across ${groups.length} categories in ${Date.now() - tCat}ms.`, durationMs: Date.now() - tCat };
+                steps.push(stepCat);
+                send({ type: "thought", ...stepCat });
+                send({ type: "tool_result", toolName: "kapruka_category_browse", result: { products } });
+                send({ type: "product_groups", groups: productGroups });
+              } else {
+                 // Fallback to text search if scraping failed entirely
+                 intent = "product";
+                 send({ type: "thought", step: "category_browse", status: "completed", content: "Could not pick products, falling back to standard search.", durationMs: Date.now() - tCat });
+              }
+            } else {
+              intent = "product"; // fallback to text search if LLM failed
+              send({ type: "thought", step: "category_browse", status: "completed", content: "No matching categories found, falling back to standard search.", durationMs: Date.now() - tCat });
+            }
+          } else {
+             intent = "product";
+             send({ type: "thought", step: "category_browse", status: "completed", content: "Category tree unavailable, falling back to standard search.", durationMs: Date.now() - tCat });
+          }
+        }
