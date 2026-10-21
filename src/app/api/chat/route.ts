@@ -1132,3 +1132,192 @@ Respond ONLY with valid JSON matching this schema:
 
                 existingAddrs.push(newAddr);
 
+                await (prisma.user as any).update({
+                  where: { id: currentUserId },
+                  data: { addresses: existingAddrs },
+                });
+
+                // Update local array so it gets passed down to the client in the SSE packet
+                allUserAddresses = existingAddrs;
+              } catch (err) {
+                console.error("Failed to auto-save new address:", err);
+              }
+            }
+          }
+
+          // Fast-track after new address confirmation if delivery date is already set
+          if (checkoutState.phase === "new_address_form" && updatedState.phase === "delivery_date_ask" && updatedState.confirmedAddress && updatedState.deliveryDate) {
+            updatedState.phase = "payment_ask";
+            (agentOutput as any).requiresDeliveryCheck = true;
+          }
+
+          // ── Handle delivery date check (delivery_date_ask → payment_ask) ──────────
+          if ((agentOutput as any).requiresDeliveryCheck && updatedState.confirmedAddress?.city && updatedState.deliveryDate) {
+            const city = updatedState.confirmedAddress.city;
+            const date = updatedState.deliveryDate;
+
+            let totalFee = 0;
+            let deliveryCheck = null;
+            let canDeliverAll = true;
+            let nextAvail = null;
+            let exactCityName = city;
+
+            const itemsToCheck = updatedState.cartItems && updatedState.cartItems.length > 0
+                ? updatedState.cartItems.map(i => i.id)
+                : updatedState.product ? [updatedState.product.id] : [];
+
+            send({ type: "thought", step: "checking_delivery", status: "running", content: `Checking delivery to ${city} on ${date} for ${itemsToCheck.length} item(s)...` });
+
+            for (const pid of itemsToCheck) {
+                send({ type: "tool_call", name: "kapruka_check_delivery", args: { city: city, date: date, product_id: pid } });
+                const check = await pillar2_checkDelivery(city, date, pid);
+                if (!check) {
+                    canDeliverAll = false;
+                    break;
+                }
+                if (!check.canDeliver) {
+                    canDeliverAll = false;
+                    nextAvail = check.deliveryDate;
+                    break;
+                }
+                totalFee += (check.flatRateLKR || 0);
+                deliveryCheck = check;
+                exactCityName = check.city;
+            }
+
+            if (exactCityName) {
+                updatedState.confirmedAddress.city = exactCityName;
+            }
+
+            send({ type: "thought", step: "checking_delivery", status: "completed", content: canDeliverAll ? `Delivery ✓ available in ${exactCityName}` : "Delivery not available on requested date", durationMs: 0 });
+
+            if (!canDeliverAll || !deliveryCheck) {
+              // Delivery NOT available — stay in delivery_date_ask with error message
+              const nextAvailDate = nextAvail || deliveryCheck?.deliveryDate || "a later date";
+              updatedState.phase = "delivery_date_ask";
+              const errorOfs = {
+                phase: "delivery_date_ask" as const,
+                cartItems: updatedState.cartItems,
+                confirmedAddress: updatedState.confirmedAddress,
+                errorMessage: `Delivery to ${updatedState.confirmedAddress.city} is not available on ${updatedState.deliveryDate}. Next available: ${nextAvailDate}.`,
+                deliveryCheckResult: {
+                  city: updatedState.confirmedAddress.city,
+                  canDeliver: false,
+                  nextAvailableDate: nextAvailDate,
+                },
+              };
+              await saveCheckoutState(sessionId, updatedState);
+              send({ type: "order_flow_step", ...errorOfs });
+              const errText = `Sorry, Grasshoppers can't deliver to **${updatedState.confirmedAddress.city}** on **${updatedState.deliveryDate}**. The next available date is **${nextAvailDate}**. Please pick a different date!`;
+              await streamWords(errText);
+              await saveOrderMessage(errText, errorOfs);
+              controller.close();
+              return;
+            }
+
+            // Pre-generate the checkout link
+            send({ type: "thought", step: "placing_order", status: "running", content: "Pre-generating checkout link..." });
+            try {
+              const orderResult = await pillar1_createOrderLink(
+                updatedState.cartItems.map((i: any) => ({ productId: i.id, quantity: i.quantity })),
+                updatedState.confirmedAddress as any,
+                undefined,
+                updatedState.deliveryDate,
+                updatedState.personalMessage
+              );
+              if (orderResult && orderResult.checkoutUrl && orderResult.orderId) {
+                updatedState.checkoutUrl = orderResult.checkoutUrl;
+                updatedState.orderId = orderResult.orderId;
+                send({ type: "thought", step: "placing_order", status: "completed", content: "Generated secure checkout link", durationMs: 0 });
+              } else {
+                send({ type: "thought", step: "placing_order", status: "completed", content: "Failed to generate checkout link", durationMs: 0 });
+              }
+            } catch (err) {
+              console.error("Pre-generation failed:", err);
+              send({ type: "thought", step: "placing_order", status: "completed", content: "Pre-generation failed", durationMs: 0 });
+            }
+
+            // Delivery IS available — build OFS with delivery check result and advance to payment_ask
+            updatedState.phase = "payment_ask";
+            deliveryCheck.flatRateLKR = totalFee; // override with summed total fee
+            updatedState.deliveryFeeLKR = deliveryCheck.flatRateLKR;
+            const deliveryOfs = {
+              phase: "payment_ask" as const,
+              cartItems: updatedState.cartItems,
+              confirmedAddress: updatedState.confirmedAddress,
+              deliveryDate: updatedState.deliveryDate,
+              personalMessage: updatedState.personalMessage,
+              checkoutUrl: updatedState.checkoutUrl,
+              orderId: updatedState.orderId,
+              deliveryCheckResult: {
+                city: deliveryCheck.city,
+                canDeliver: true,
+                flatRateLKR: deliveryCheck.flatRateLKR,
+                nextAvailableDate: deliveryCheck.deliveryDate,
+              },
+              savedAddress: updatedState.savedAddress,
+              paymentMethod: updatedState.paymentMethod,
+            };
+            await saveCheckoutState(sessionId, updatedState);
+            send({ type: "order_flow_step", ...deliveryOfs });
+            const feeText = deliveryCheck.flatRateLKR
+              ? `Rs. ${deliveryCheck.flatRateLKR.toLocaleString()}`
+              : "standard rate";
+            const confirmText = `Delivery to **${deliveryCheck.city}** on **${updatedState.deliveryDate}** is confirmed (${feeText})! 🎉 How would you like to pay — **Cash on Delivery** or **Card Payment**?`;
+            await streamWords(confirmText);
+            await saveOrderMessage(confirmText, deliveryOfs);
+            controller.close();
+            return;
+          }
+
+
+          if (agentOutput.requiresOrderPlace) {
+            send({ type: "thought", step: "placing_order", status: "running", content: "Placing order via Kapruka..." });
+
+            let checkoutUrl: string | undefined;
+            let orderId: string | undefined;
+            let orderFailed = false;
+
+            try {
+              const cartItems = updatedState.cartItems || [];
+              const confirmedAddress = updatedState.confirmedAddress;
+              const paymentMethod = updatedState.paymentMethod || "cod";
+
+              const orderItems = cartItems.map((i: any) => ({
+                productId: i.id,
+                productName: i.name,
+                quantity: i.quantity,
+                priceLKR: i.price,
+                imageUrl: i.imageUrl,
+              }));
+
+              const od = await placeOrderInternally({
+                items: orderItems,
+                recipient: confirmedAddress as any,
+                sessionId,
+                userId: userId || undefined,
+                paymentMethod: paymentMethod as "cod" | "card",
+                deliveryDate: updatedState.deliveryDate || undefined,
+                personalMessage: updatedState.personalMessage || undefined,
+                deliveryFeeLKR: updatedState.deliveryFeeLKR || undefined,
+                checkoutUrl: updatedState.checkoutUrl || undefined,
+                orderId: updatedState.orderId || undefined,
+              });
+
+              checkoutUrl = od.checkoutLink?.checkoutUrl;
+              orderId = od.orderResult?.orderId || `ord-${Date.now()}`;
+
+              // Clear cart and checkout session on success
+              await saveUserCart([]);
+              await clearCheckoutState(sessionId);
+            } catch (err: any) {
+              console.error("[OrderAgent] place order failed:", err);
+              orderFailed = true;
+            }
+
+            send({ type: "thought", step: "placing_order", status: "completed", content: orderFailed ? "Order placement failed ❌" : "Order placed ✓", durationMs: 0 });
+
+            const cartItems = updatedState.cartItems || [];
+            const subtotalLKR = cartItems.reduce((sum: number, item: any) => sum + item.price * item.quantity, 0);
+            const totalLKR = subtotalLKR + (updatedState.deliveryFeeLKR || 0);
+            const itemsListStr = cartItems.map((i: any) => `${i.quantity}x **${i.name}**`).join(", ");
