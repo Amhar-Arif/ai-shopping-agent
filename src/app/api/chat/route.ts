@@ -1510,3 +1510,192 @@ Respond ONLY with valid JSON matching this schema:
              send({ type: "thought", step: "category_browse", status: "completed", content: "Category tree unavailable, falling back to standard search.", durationMs: Date.now() - tCat });
           }
         }
+
+        // ── Pillar 1: Product Search & Order History ─────────────────────────────────────
+        if (intent === "product" || intent === "order_history") {
+          if (hasSelectedProducts && fetchedSelectedProducts.length > 0) {
+            send({ type: "thought", step: "intent_routing", status: "completed", content: `Processing ${selectedProductIds.length} selected product(s)...`, durationMs: 0 });
+            send({ type: "thought", step: "fetching_product_details", status: "running", content: "Fetching selected product details..." });
+            send({ type: "tool_call", name: "kapruka_get_product", args: { productIds: selectedProductIds } });
+            products = fetchedSelectedProducts;
+            const step2 = { step: "fetching_product_details", status: "completed", content: `Retrieved ${products.length} product(s).`, durationMs: 0 };
+            steps.push(step2);
+            send({ type: "thought", ...step2 });
+            send({ type: "tool_result", toolName: "kapruka_search_products", result: { products } });
+          } else {
+            send({ type: "thought", step: "intent_routing", status: "running", content: "Routing to Kapruka product catalog..." });
+            criteria = parseRequirements(message);
+
+            if (intent === "order_history") {
+              if (!historyTimeline && !historyTarget) {
+                 const stepClarify = { step: "intent_routing", status: "completed", content: "Missing order history details, asking clarification.", durationMs: 0 };
+                 steps.push(stepClarify);
+                 send({ type: "thought", ...stepClarify });
+
+                 const msg = "Could you please tell me which item you'd like to check from your past orders, or roughly when you bought it? (e.g., 'the cake' or 'last week').";
+                 send({ type: "text", content: msg });
+
+                 await prisma.chatMessage.create({
+                    data: { sessionId: session.id, role: "assistant", content: msg },
+                 });
+                 controller.close();
+                 return;
+              }
+
+              const step1 = { step: "intent_routing", status: "completed", content: "Identified as: Order History Lookup.", durationMs: 0 };
+              steps.push(step1);
+              send({ type: "thought", ...step1 });
+              send({ type: "thought", step: "searching_kapruka", status: "running", content: "Retrieving user's order history..." });
+
+              if (userId && userId !== "guest") {
+                const orderWhereClause = historyTimeline && !isNaN(new Date(historyTimeline).getTime())
+                  ? { createdAt: { gte: new Date(historyTimeline) } }
+                  : {};
+
+                const userWithOrders = await prisma.user.findUnique({
+                  where: { id: userId },
+                  include: { orders: { where: orderWhereClause, include: { items: true }, orderBy: { createdAt: "desc" } } },
+                });
+
+                let orderProducts: KaprukaProduct[] = [];
+                if (userWithOrders && userWithOrders.orders.length > 0) {
+                  pastOrdersContext = `\n\n[User's Past Orders] You have access to the user's transaction history. The user (${userWithOrders.name}) has placed the following orders in the past:\n`;
+                  for (const order of userWithOrders.orders) {
+                    pastOrdersContext += `- Order Ref: ${order.id}, Date: ${order.createdAt.toISOString().split("T")[0]}, Status: ${order.status}, Total: LKR ${order.totalLKR}\n`;
+                    for (const item of order.items) {
+                      if (historyTarget && !item.productName.toLowerCase().includes(historyTarget.toLowerCase())) {
+                        continue;
+                      }
+                      pastOrdersContext += `  * Item: ${item.productName} (ID: ${item.productId}), Qty: ${item.quantity}, Price: LKR ${item.priceLKR}\n`;
+                      orderProducts.push({
+                        id: item.productId,
+                        name: item.productName,
+                        price: item.priceLKR,
+                        currency: "LKR",
+                        inStock: true,
+                        imageUrl: item.imageUrl || undefined,
+                        url: `https://www.kapruka.com/buyonline/${item.productName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}/kid/${item.productId}`,
+                      });
+                    }
+                  }
+                  const seenIds = new Set<string>();
+                  products = orderProducts.filter((p) => { if (seenIds.has(p.id)) return false; seenIds.add(p.id); return true; });
+                  pastOrdersContext += `\nInstruction to AI: The user wants to view their order history. Confirm the details of the items found (item name, price, order date) and mention they can view them below.`;
+                } else {
+                  pastOrdersContext = `\n\n[User's Past Orders] The user (${userWithOrders?.name || "Unknown"}) has no past order history. Explain this politely.`;
+                }
+              } else {
+                pastOrdersContext = `\n\n[User's Past Orders] The user is a guest and has no order history. Prompt them to select a user profile.`;
+              }
+
+              const step2 = { step: "searching_kapruka", status: "completed", content: products.length > 0 ? `Retrieved ${products.length} product(s) from past order history.` : "No past purchases found.", durationMs: 0 };
+              steps.push(step2);
+              send({ type: "thought", ...step2 });
+              send({ type: "tool_result", toolName: "kapruka_search_products", result: { products } });
+            } else {
+              // ── Parallel per-intent search pipelines ──────────────────
+              const reorderForKapruka = (term: string): string[] => {
+                const words = term.trim().split(/\s+/);
+                if (words.length <= 1) return [term];
+                if (words.length === 2) { const reordered = `${words[1]} ${words[0]}`; return [reordered, words[1]]; }
+                return [words[words.length - 1], term];
+              };
+
+              const baseLlmTerms: SearchTermConfig[] = (
+                llmSearchTerms.length > 0
+                  ? llmSearchTerms
+                  : criteria.keywords.length > 0
+                    ? [{ term: criteria.keywords[0], minPrice: null, maxPrice: null }]
+                    : [{ term: message.split(" ").find((w: string) => w.length > 2) || message.split(" ")[0], minPrice: null, maxPrice: null }]
+              ).slice(0, 3);
+
+              const searchDisplay = baseLlmTerms.map((t: SearchTermConfig) => {
+                let limitStr = "";
+                if (t.minPrice !== null && t.maxPrice !== null) limitStr = ` (Rs. ${t.minPrice} - ${t.maxPrice})`;
+                else if (t.minPrice !== null) limitStr = ` (above Rs. ${t.minPrice})`;
+                else if (t.maxPrice !== null) limitStr = ` (under Rs. ${t.maxPrice})`;
+                return `"${t.term}"${limitStr}`;
+              }).join(", ");
+
+              const step1 = { step: "intent_routing", status: "completed", content: `Identified as: Product Search. Terms: ${searchDisplay}${criteria.maxPrice ? `. Max price: Rs. ${criteria.maxPrice.toLocaleString()}` : ""}`, durationMs: 0 };
+              steps.push(step1);
+              send({ type: "thought", ...step1 });
+
+              const runSearchPipeline = async (termConfig: SearchTermConfig, pipelineIndex: number): Promise<{ term: string; products: KaprukaProduct[]; discardedCount: number }> => {
+                const baseTerm = termConfig.term;
+                const variants = reorderForKapruka(baseTerm);
+                const queryMaxPrice = termConfig.maxPrice ?? criteria.maxPrice;
+
+                send({ type: "tool_call", name: "kapruka_search_products", args: { query: baseTerm, max_price: queryMaxPrice } });
+                send({ type: "thought", step: "searching_kapruka", term: baseTerm, status: "running", content: `Searching Kapruka for "${baseTerm}"...` });
+
+                const t1 = Date.now();
+                const variantSettled = await Promise.allSettled(
+                  variants.map((v, vi) =>
+                    new Promise<KaprukaProduct[]>((resolve, reject) => {
+                      setTimeout(() => {
+                        pillar1_searchProducts(v, { maxPriceLKR: queryMaxPrice ?? undefined, smeFirst: false, currency: currency || "LKR" })
+                          .then(resolve).catch(reject);
+                      }, vi * 120);
+                    })
+                  )
+                );
+                const searchDur = Date.now() - t1;
+
+                const seenIds = new Set<string>();
+                const rawProducts: KaprukaProduct[] = [];
+                for (const settled of variantSettled) {
+                  if (settled.status === "fulfilled") {
+                    for (const p of settled.value) {
+                      if (!seenIds.has(p.id)) {
+                        seenIds.add(p.id);
+                        p.currency = currency || p.currency || "LKR";
+                        rawProducts.push(p);
+                      }
+                    }
+                  }
+                }
+
+                let filteredPriceProducts = rawProducts;
+                let priceFilterDiscarded = 0;
+                if (termConfig.minPrice !== null || termConfig.maxPrice !== null) {
+                  filteredPriceProducts = rawProducts.filter((p) => {
+                    if (termConfig.minPrice !== null && p.price < termConfig.minPrice) return false;
+                    if (termConfig.maxPrice !== null && p.price > termConfig.maxPrice) return false;
+                    return true;
+                  });
+                  priceFilterDiscarded = rawProducts.length - filteredPriceProducts.length;
+                }
+
+                send({ type: "thought", step: "searching_kapruka", term: baseTerm, status: "completed", content: `Found ${filteredPriceProducts.length} raw result${filteredPriceProducts.length !== 1 ? "s" : ""} for "${baseTerm}" in ${searchDur}ms.` + (priceFilterDiscarded > 0 ? ` (Filtered out ${priceFilterDiscarded} product(s) outside price limits)` : ""), durationMs: searchDur });
+
+                // Rely on raw search engine relevance and run the LLM relevance validator.
+                const keywordDiscarded = priceFilterDiscarded;
+
+                let validated = filteredPriceProducts;
+                let llmDiscarded = 0;
+
+                if (ai && filteredPriceProducts.length > 0) {
+                  send({ type: "thought", step: "validating_relevance", term: baseTerm, status: "running", content: `Validating ${filteredPriceProducts.length} result${filteredPriceProducts.length !== 1 ? "s" : ""} for "${baseTerm}"...` });
+                  const t2 = Date.now();
+                  validated = await llmValidateRelevance(filteredPriceProducts, message, ai, config.gemini.fastModel);
+                  const validationDur = Date.now() - t2;
+                  llmDiscarded = filteredPriceProducts.length - validated.length;
+                  send({ type: "thought", step: "validating_relevance", term: baseTerm, status: "completed", content: llmDiscarded > 0 ? `Relevance check: ✓ kept ${validated.length}, removed ${llmDiscarded} irrelevant.` : `All ${validated.length} result${validated.length !== 1 ? "s" : ""} passed ✓`, durationMs: validationDur });
+                }
+
+                const totalDiscarded = keywordDiscarded + llmDiscarded;
+                send({ type: "group_ready", term: baseTerm, products: validated, index: pipelineIndex, discardedCount: totalDiscarded });
+                return { term: baseTerm, products: validated, discardedCount: totalDiscarded };
+              };
+
+              const tPipelines = Date.now();
+              const pipelineResults = await Promise.allSettled(baseLlmTerms.map((tConfig: SearchTermConfig, index: number) => runSearchPipeline(tConfig, index)));
+              const pipelinesDur = Date.now() - tPipelines;
+
+              const groups: Array<{ title: string; products: KaprukaProduct[] }> = [];
+              const notFoundOriginalTerms: string[] = [];
+              let totalDiscardedAll = 0;
+
+              for (let i = 0; i < pipelineResults.length; i++) {
+                const settled = pipelineResults[i];
