@@ -1699,3 +1699,192 @@ Respond ONLY with valid JSON matching this schema:
 
               for (let i = 0; i < pipelineResults.length; i++) {
                 const settled = pipelineResults[i];
+                const baseTerm = baseLlmTerms[i].term;
+                if (settled.status === "fulfilled" && settled.value.products.length > 0) {
+                  const title = baseTerm.replace(/\b\w/g, (c: string) => c.toUpperCase());
+                  groups.push({ title, products: settled.value.products });
+                  totalDiscardedAll += settled.value.discardedCount;
+                } else {
+                  notFoundOriginalTerms.push(baseTerm);
+                }
+              }
+
+              productGroups = groups;
+              products = groups.flatMap((g) => g.products);
+
+              const step2 = {
+                step: "searching_kapruka",
+                status: "completed",
+                content: products.length > 0
+                  ? `All ${baseLlmTerms.length} search pipeline${baseLlmTerms.length > 1 ? "s" : ""} complete in ${pipelinesDur}ms — ${products.length} validated product${products.length !== 1 ? "s" : ""}${totalDiscardedAll > 0 ? `, ${totalDiscardedAll} irrelevant filtered out` : ""}${notFoundOriginalTerms.length > 0 ? `. Not found: ${notFoundOriginalTerms.map((t: string) => `"${t}"`).join(", ")}` : ""}.`
+                  : "No matching products found after relevance filtering.",
+                durationMs: pipelinesDur,
+                terms: baseLlmTerms.map((t) => t.term),
+              };
+              steps.push(step2);
+              send({ type: "thought", ...step2 });
+              send({ type: "tool_result", toolName: "kapruka_search_products", result: { products } });
+              send({ type: "product_groups", groups: productGroups });
+
+              (criteria as typeof criteria & { _notFoundTerms?: string[] })._notFoundTerms = notFoundOriginalTerms;
+            }
+          }
+        }
+
+        // ── Pillar 3: SME/Partner Central ──────────────────────────────
+        if (intent === "product") {
+          const smeQuery = /artisan|local.*brand|sri lankan.*made|handmade|sme|small.*business|partner central|local.*gift/.test(message.toLowerCase());
+          if (smeQuery) {
+            send({ type: "thought", step: "sme_filter", status: "running", content: "Highlighting local Sri Lankan SME products..." });
+            const t3 = Date.now();
+            const smeProducts = await pillar3_searchSMEProducts(message, { maxPriceLKR: criteria?.maxPrice, limit: 50, currency: currency || "USD" });
+            const dur3 = Date.now() - t3;
+            if (smeProducts.length > 0) {
+              products = smeProducts;
+              const step3 = { step: "sme_filter", status: "completed", content: `Found ${smeProducts.filter((p) => p.isSME).length} verified local Sri Lankan SME products.`, durationMs: dur3 };
+              steps.push(step3);
+              send({ type: "thought", ...step3 });
+              send({ type: "tool_result", toolName: "kapruka_search_products_sme", result: { products } });
+            }
+          }
+        }
+
+        // ── Pillar 2: Delivery / Tracking ──────────────────────────────
+        if (intent === "delivery") {
+          send({ type: "thought", step: "intent_routing", status: "running", content: "Routing to Grasshoppers logistics network..." });
+          const orderId = extractOrderId(message);
+          const city = extractCityFromMessage(message);
+          const date = extractDate(message);
+          const isPerishable = /cake|flower|food|perishable|fresh/.test(message.toLowerCase());
+
+          if (orderId) {
+            send({ type: "thought", step: "intent_routing", status: "completed", content: `Tracking order: ${orderId}`, durationMs: 0 });
+            send({ type: "thought", step: "tracking_order", status: "running", content: `Fetching live status for order ${orderId}...` });
+            send({ type: "tool_call", name: "kapruka_track_order", args: { order_id: orderId } });
+            const t = Date.now();
+            const tracking = await pillar2_trackOrder(orderId);
+            const dur = Date.now() - t;
+            if (tracking) {
+              trackingContext = `\n\n[Tracking Result] Order ID: ${tracking.orderId}. Current Status: ${tracking.currentStatus}. Estimated Delivery: ${tracking.estimatedDelivery || "N/A"}. Use this in your response.`;
+              steps.push({ step: "tracking_order", status: "completed", content: `Order ${orderId} status: ${tracking.currentStatus}`, durationMs: dur });
+              send({ type: "thought", step: "tracking_order", status: "completed", content: "Order status retrieved successfully.", durationMs: dur });
+              send({ type: "tracking_result", result: tracking });
+            } else {
+              send({ type: "thought", step: "tracking_order", status: "completed", content: "Could not retrieve order status.", durationMs: dur });
+            }
+          } else if (!city && userId && userId !== "guest") {
+            // Smart DB-based order tracking — user asked about their own orders via natural language
+            // e.g. "where is my last order?", "where is my roses order now?"
+            send({ type: "thought", step: "intent_routing", status: "completed", content: "Looking up your orders...", durationMs: 0 });
+            send({ type: "thought", step: "tracking_order", status: "running", content: "Searching your order history..." });
+
+            try {
+              const userOrders = await prisma.order.findMany({
+                where: { userId },
+                include: { items: true },
+                orderBy: { createdAt: "desc" },
+                take: 20,
+              });
+
+              let matchedOrder: typeof userOrders[0] | null = null;
+              const lowerMsg = message.toLowerCase();
+
+              // "last", "recent", "latest", "newest" → most recent order
+              if (/\b(last|recent|latest|newest|previous)\b/.test(lowerMsg)) {
+                matchedOrder = userOrders[0] || null;
+              } else {
+                // Keyword match against product names in order items
+                // Strip common stop words, then match against item productName
+                const stopWords = /\b(where|is|my|order|orders|now|status|track|tracking|the|a|an|of|for|i|was|find|show|what|about|please|can|you)\b/g;
+                const keywords = lowerMsg
+                  .replace(stopWords, " ")
+                  .trim()
+                  .split(/\s+/)
+                  .filter((w: string) => w.length > 2);
+
+                if (keywords.length > 0) {
+                  matchedOrder =
+                    userOrders.find((order) =>
+                      order.items.some((item) =>
+                        keywords.some((kw: string) => item.productName.toLowerCase().includes(kw))
+                      )
+                    ) || null;
+                }
+              }
+
+              if (matchedOrder && matchedOrder.kaprukaRef) {
+                send({ type: "thought", step: "tracking_order", status: "running", content: `Found order #${matchedOrder.kaprukaRef}. Fetching live status...` });
+                send({ type: "tool_call", name: "kapruka_track_order", args: { order_id: matchedOrder.kaprukaRef } });
+                const tTrack = Date.now();
+                const tracking = await pillar2_trackOrder(matchedOrder.kaprukaRef);
+                const dur = Date.now() - tTrack;
+                if (tracking) {
+                  trackingContext = `\n\n[Tracking Result] Order ID: ${tracking.orderId}. Current Status: ${tracking.currentStatus}. Estimated Delivery: ${tracking.estimatedDelivery || "N/A"}. Use this in your response.`;
+                  steps.push({ step: "tracking_order", status: "completed", content: `Status: ${tracking.currentStatus}`, durationMs: dur });
+                  send({ type: "thought", step: "tracking_order", status: "completed", content: `Order status: ${tracking.currentStatus}`, durationMs: dur });
+                  send({ type: "tracking_result", result: tracking });
+                } else {
+                  send({ type: "thought", step: "tracking_order", status: "completed", content: "Kapruka tracking unavailable for this order.", durationMs: dur });
+                }
+              } else if (matchedOrder && !matchedOrder.kaprukaRef) {
+                send({ type: "thought", step: "tracking_order", status: "completed", content: "Order found but no Kapruka tracking reference available.", durationMs: 0 });
+              } else {
+                send({ type: "thought", step: "tracking_order", status: "completed", content: "No matching orders found in your history.", durationMs: 0 });
+              }
+            } catch (err) {
+              console.error("[route.ts] smart order tracking failed:", err);
+              send({ type: "thought", step: "tracking_order", status: "completed", content: "Error looking up your orders.", durationMs: 0 });
+            }
+          } else if (city) {
+            send({ type: "thought", step: "intent_routing", status: "completed", content: `Checking Grasshoppers delivery to ${city}`, durationMs: 0 });
+            send({ type: "thought", step: "checking_delivery", status: "running", content: `Checking delivery availability to ${city} on ${date}${isPerishable ? " (perishable)" : ""}...` });
+            send({ type: "tool_call", name: "kapruka_check_delivery", args: { city, date, product_id: "GENERAL" } });
+            const t = Date.now();
+            const delivery = await pillar2_checkDelivery(city, date, "GENERAL");
+            const dur = Date.now() - t;
+            if (delivery) {
+              deliveryContext = `\n\n[Delivery Check Result] City: ${delivery.city}. Available: ${delivery.canDeliver ? 'Yes' : 'No'}. Flat Rate: LKR ${delivery.flatRateLKR || "N/A"}. Date: ${delivery.deliveryDate || "N/A"}. Warning: ${delivery.warning || "None"}. Use this exact rate and availability in your response.`;
+              steps.push({ step: "checking_delivery", status: "completed", content: `Delivery to ${city}: ${delivery.canDeliver ? "Available" : "Not available"}. Rate: Rs. ${delivery.flatRateLKR?.toLocaleString() || "N/A"}`, durationMs: dur });
+              send({ type: "thought", step: "checking_delivery", status: "completed", content: `Delivery check complete for ${city}.`, durationMs: dur });
+              send({ type: "delivery_result", result: delivery });
+            } else {
+              steps.push({ step: "checking_delivery", status: "completed", content: `Checking nearest cities to ${city}...`, durationMs: dur });
+              send({ type: "thought", step: "checking_delivery", status: "completed", content: `No exact match for "${city}". Showing nearest covered cities.`, durationMs: dur });
+              send({ type: "tool_call", name: "kapruka_list_delivery_cities", args: { query: city } });
+              const cities = await pillar2_findCity(city);
+              send({ type: "city_suggestions", result: { cities, query: city } });
+            }
+          } else {
+            send({ type: "thought", step: "intent_routing", status: "completed", content: "Need city name or order ID to proceed.", durationMs: 0 });
+          }
+        }
+
+        // ── Pillar 5: Services Platform ────────────────────────────────
+        if (intent === "service") {
+          send({ type: "thought", step: "intent_routing", status: "running", content: "Routing to Home Services Platform..." });
+          const category = pillar5_detectServiceCategory(message);
+          const city = extractCityFromMessage(message);
+          send({ type: "thought", step: "intent_routing", status: "completed", content: `Service category: ${category}${city ? `. City: ${city}` : " (city needed)"}`, durationMs: 0 });
+          send({ type: "thought", step: "finding_providers", status: "running", content: `Searching verified ${category.replace("_", " ")} providers${city ? ` in ${city}` : ""}...` });
+          send({ type: "tool_call", name: "kapruka_service_search", args: { category, city } });
+          const t = Date.now();
+          const serviceResult = await pillar5_searchServiceProviders(category, city || undefined);
+          const dur = Date.now() - t;
+          if (serviceResult) {
+            serviceContext = `\n\n[Service Providers Found] Category: ${serviceResult.categoryLabel}. Needs City Input: ${serviceResult.needsCityInput ? 'Yes' : 'No'}. Providers: ${JSON.stringify(serviceResult.providers.map(p => ({name: p.name, rating: p.rating, pricing: p.pricingLKR})))}.`;
+          }
+          steps.push({ step: "finding_providers", status: "completed", content: serviceResult.needsCityInput ? "Awaiting city input from user." : `Found ${serviceResult.providers.length} verified ${serviceResult.categoryLabel} providers.`, durationMs: dur });
+          send({ type: "thought", step: "finding_providers", status: "completed", content: steps[steps.length - 1].content, durationMs: dur });
+          send({ type: "service_listing", result: serviceResult });
+        }
+
+        // ── QA intent ─────────────────────────────────────────────────
+        if (intent === "qa") {
+          send({ type: "thought", step: "google_search_grounding", status: "running", content: "Launching Google Search for real-time information..." });
+          const step1 = { step: "google_search_grounding", status: "completed", content: "Identified as: Information query. Querying Google Search.", durationMs: 0 };
+          steps.push(step1);
+          send({ type: "thought", ...step1 });
+        }
+
+        // ── LLM Main Response Generation ───────────────────────────────
+        send({ type: "thought", step: "generating_response", status: "running", content: "Generating AI response..." });
