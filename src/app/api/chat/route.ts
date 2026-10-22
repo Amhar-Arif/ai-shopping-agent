@@ -1888,3 +1888,169 @@ Respond ONLY with valid JSON matching this schema:
 
         // ── LLM Main Response Generation ───────────────────────────────
         send({ type: "thought", step: "generating_response", status: "running", content: "Generating AI response..." });
+
+        if (ai) {
+          try {
+            const geminiHistory = chatHistory.map((m: { role: string; content: string }) => ({
+              role: m.role === "assistant" ? "model" : "user",
+              parts: [{ text: m.content }],
+            }));
+
+            let contextNote = "";
+
+            if (intent === "product" || intent === "category_browse") {
+              if (hasSelectedProducts && products.length > 0) {
+                contextNote = `\n\n[Selected Products Context — User is asking about these specific products]\n` +
+                  products.map((p, idx) => {
+                    const richInfo = { id: p.id, name: p.name, price: p.price, compare_at_price: p.originalPrice || null, currency: p.currency, in_stock: p.inStock, category: p.category, description: p.description, url: p.url, variants: p.variants || [], attributes: p.attributes || {}, shipping: p.shipping || {} };
+                    return `Product ${idx + 1}:\n\`\`\`json\n${JSON.stringify(richInfo, null, 2)}\n\`\`\``;
+                  }).join("\n\n") +
+                  `\n\n[Instruction] The user has selected the above products and is asking: "${message}". Answer their question directly, conversationally, and specifically using ONLY the product data above. Be warm, helpful, and direct. Do NOT use [INTRO] or [DETAILS] tags.`;
+              } else {
+                const notFoundTerms: string[] = (criteria as typeof criteria & { _notFoundTerms?: string[] })?._notFoundTerms ?? [];
+                if (productGroups && productGroups.length > 0) {
+                  contextNote = `\n\n[Validated Product Search Results — All items below have been relevance-validated]\n`;
+                  for (const group of productGroups) {
+                    contextNote += `\n🔍 "${group.title}" — ${group.products.length} verified match${group.products.length !== 1 ? "es" : ""}:\n`;
+                    contextNote += group.products.slice(0, 4).map((p, i) => `  ${i + 1}. ${p.name} — Rs. ${p.price?.toLocaleString() || "N/A"} (${p.inStock ? "✅ In Stock" : "❌ Out of Stock"})${p.isSME ? " 🇱🇰 Local" : ""}`).join("\n") + "\n";
+                  }
+                  if (notFoundTerms.length > 0) {
+                    contextNote += `\n⚠️ NOT FOUND: ${notFoundTerms.map((t) => `"${t}"`).join(", ")} — these items are not available in the Kapruka catalog.`;
+                  }
+                  contextNote += `\n\n[Response Instructions]
+You MUST structure your response for EACH category returned in the search results above using exactly these tags:
+- Use \`[INTRO: <CategoryName>]\` followed by a 1-sentence friendly opener — like you're pointing something out to a friend.
+- Use \`[DETAILS: <CategoryName>]\` followed by a 2-3 sentence buddy-style rundown — mention standout picks, price highlights in LKR, and stock status. Talk naturally and confidently, like you're shopping together.
+Make sure the category name in the tags matches the search result headers above exactly. Do not write any general text outside these tags.`;
+                } else if (products.length > 0) {
+                  contextNote = `\n\n[Validated Product Results] ${products.length} item${products.length !== 1 ? "s" : ""} found on Kapruka:\n` +
+                    products.slice(0, 6).map((p, i) => `${i + 1}. ${p.name} — Rs. ${p.price?.toLocaleString() || "N/A"} (${p.inStock ? "✅ In Stock" : "❌ Out of Stock"})${p.isSME ? " 🇱🇰 Local" : ""}`).join("\n");
+                  if (notFoundTerms.length > 0) {
+                    contextNote += `\n\n⚠️ NOT FOUND: ${notFoundTerms.map((t) => `"${t}"`).join(", ")}. Tell the user clearly these are unavailable.`;
+                  }
+                  contextNote += `\n\n[Response Instructions]\nUse \`[INTRO: Product search]\` followed by a 1-sentence introduction.\nUse \`[DETAILS: Product search]\` followed by 2-3 sentences.`;
+                } else {
+                  contextNote = `\n\n[Search Result] NO products were found after relevance filtering. Apologize politely and suggest alternatives.`;
+                }
+              }
+            }
+
+            // Checkout pause context: let LLM know there's an active (paused) checkout
+            if (action === "checkout_pause" && checkoutState) {
+              const cartItems = checkoutState.cartItems ?? [];
+              const itemsStr = cartItems.map((i) => `${i.quantity}x ${i.name}`).join(", ") || "No items";
+              contextNote += `\n\n[Active Checkout In Progress (PAUSED)]
+The user has an active checkout flow in progress.
+- Current Checkout Items: ${itemsStr}
+- Paused Phase/Step: "${checkoutState.phase}"
+- Confirmed Location: ${checkoutState.confirmedAddress ? `${checkoutState.confirmedAddress.address}, ${checkoutState.confirmedAddress.city}` : "None"}
+
+[Instruction]
+The user has temporarily paused checkout to ask: "${message}".
+1. Answer their current query directly and completely.
+2. Do NOT mention, list, or summarize the paused checkout items in your text response (they are shown in the UI).
+3. Do NOT ask the user to proceed with the checkout.
+4. Keep the tone conversational, friendly, and helpful.`;
+            }
+
+            if (pastOrdersContext) {
+              contextNote += pastOrdersContext;
+            }
+
+            if (deliveryContext) {
+              contextNote += deliveryContext;
+            }
+
+            if (trackingContext) {
+              contextNote += trackingContext;
+            }
+
+            if (serviceContext) {
+              contextNote += serviceContext;
+            }
+
+            if (geminiHistory.length > 0 && contextNote) {
+              const last = geminiHistory[geminiHistory.length - 1];
+              geminiHistory[geminiHistory.length - 1] = { ...last, parts: [{ text: last.parts[0].text + contextNote }] };
+            }
+
+            const streamConfig: any = {
+              systemInstruction: hasSelectedProducts ? SELECTED_PRODUCT_QA_PROMPT : SYSTEM_PROMPTS[intent],
+            };
+            if (intent === "qa") {
+              streamConfig.tools = [{ googleSearch: {} }];
+            }
+
+            const geminiStream = await ai.models.generateContentStream({
+              model: config.gemini.reasoningModel,
+              contents: geminiHistory,
+              config: streamConfig,
+            });
+
+            let webQueries: string[] = [];
+
+            for await (const chunk of geminiStream) {
+              const text = chunk.text;
+              if (text) {
+                fullResponseText += text;
+                send({ type: "text", content: text });
+              }
+
+              const metadata = chunk.candidates?.[0]?.groundingMetadata;
+              if (metadata?.webSearchQueries) {
+                for (const q of metadata.webSearchQueries) {
+                  if (!webQueries.includes(q)) {
+                    webQueries.push(q);
+                    const searchStep = { step: "google_search_query", status: "completed" as const, content: `Searched Google for: "${q}"`, durationMs: 0 };
+                    steps.push(searchStep);
+                    send({ type: "thought", ...searchStep });
+                  }
+                }
+              }
+
+              if (metadata?.groundingChunks) {
+                for (const c of metadata.groundingChunks) {
+                  const web = c.web;
+                  if (web?.uri) {
+                    const title = web.title || new URL(web.uri).hostname;
+                    if (!groundingSourcesList.some((gc) => gc.uri === web.uri)) {
+                      groundingSourcesList.push({ title, uri: web.uri });
+                    }
+                  }
+                }
+              }
+            }
+
+            if (groundingSourcesList.length > 0) {
+              const sourcesText = "\n\n**Sources:**\n" + groundingSourcesList.map((c, i) => `[${i + 1}] [${c.title}](${c.uri})`).join("\n");
+              fullResponseText += sourcesText;
+              send({ type: "text", content: sourcesText });
+            }
+          } catch (err) {
+            const errMsg = (err as Error).message;
+            console.error("[LLM] Gemini stream error:", errMsg);
+            steps.push({ step: "generating_response", status: "completed", content: `Error: ${errMsg}`, durationMs: 0 });
+            send({ type: "thought", step: "generating_response", status: "completed", content: `Error generating AI response: ${errMsg}` });
+          }
+        }
+
+        if (!fullResponseText) {
+          fullResponseText = generateFallback(intent, message, products);
+          for (const word of fullResponseText.split(" ")) {
+            send({ type: "text", content: word + " " });
+            await new Promise((r) => setTimeout(r, 35));
+          }
+        }
+
+        // ── Follow-up suggestions ──────────────────────────────────────
+        let followUpQuestions: string[] = [];
+        if (ai) {
+          try {
+            const suggestPrompt = `You are helping a friendly Sri Lankan shopping assistant suggest next steps. Given this user query and AI response, generate exactly 3 short, casual follow-up prompts the user would naturally say next (written from the user's perspective — action-oriented, not formal. Max 8 words each. Think: what would a friend say next?).
+Context pillar: ${intent}
+User: "${message.substring(0, 100)}"
+AI: "${fullResponseText.substring(0, 200)}"
+Respond ONLY as JSON array: ["query1", "query2", "query3"]`;
+
+            const sug = await ai.models.generateContent({
+              model: config.gemini.fastModel,
