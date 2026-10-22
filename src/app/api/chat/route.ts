@@ -2054,3 +2054,145 @@ Respond ONLY as JSON array: ["query1", "query2", "query3"]`;
 
             const sug = await ai.models.generateContent({
               model: config.gemini.fastModel,
+              contents: suggestPrompt,
+              config: { responseMimeType: "application/json" },
+            });
+            let sugText = sug.text || "[]";
+            if (sugText.includes("```")) {
+              sugText = sugText.replace(/```json/i, "").replace(/```/g, "");
+            }
+            sugText = sugText.trim();
+            sugText = extractFirstJsonArray(sugText);
+            const parsed = JSON.parse(sugText);
+            if (Array.isArray(parsed) && parsed.length >= 3) {
+              followUpQuestions = parsed.slice(0, 3);
+            }
+          } catch {
+            // use static fallbacks
+          }
+        }
+
+        if (followUpQuestions.length === 0) {
+          followUpQuestions = STATIC_FOLLOW_UPS[intent];
+        }
+
+        send({ type: "follow_ups", questions: followUpQuestions });
+
+
+
+        // ── Save AI response to DB ─────────────────────────────────────
+        await prisma.chatMessage.create({
+          data: {
+            sessionId: sessionId,
+            role: "assistant",
+            content: fullResponseText,
+            thoughtProcess: JSON.stringify({
+              steps,
+              intent,
+              followUpQuestions,
+              groundingSources: groundingSourcesList.length > 0 ? groundingSourcesList : undefined,
+              isComparison: !!(selectedProductIds && selectedProductIds.length > 0),
+            }),
+            products: productGroups.length > 0
+              ? JSON.stringify(productGroups)
+              : products.length > 0
+                ? JSON.stringify(products)
+                : undefined,
+          },
+        });
+
+        controller.close();
+      },
+    });
+
+
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      },
+    });
+  } catch (error: unknown) {
+    console.error("[Chat API] Unhandled error:", (error as Error).message);
+    return new Response(JSON.stringify({ error: "Internal Server Error" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+});
+
+// ── Static follow-up fallbacks per intent ─────────────────────────────────
+const STATIC_FOLLOW_UPS: Record<Intent, string[]> = {
+  product: [
+    "Show me products under Rs. 2,000",
+    "Filter by local Sri Lankan brands",
+    "How do I buy and pay for this?",
+  ],
+  category_browse: [
+    "Show me the best selling ones",
+    "Filter by local Sri Lankan brands",
+    "Are these available for same day delivery?",
+  ],
+  delivery: [
+    "Can you deliver perishables to Kandy?",
+    "What are the delivery charges to Galle?",
+    "Track my recent Kapruka order",
+  ],
+  service: [
+    "Find an electrician in Colombo",
+    "Book a cleaning service for this weekend",
+    "What's the average cost for AC repair?",
+  ],
+  qa: [
+    "What payment methods does Kapruka accept?",
+    "How long does standard delivery take?",
+    "Can I return a product if it's damaged?",
+  ],
+  order_history: [
+    "What are the products that I ordered previously?",
+    "What did I buy last month?",
+    "Track my past orders",
+  ],
+};
+
+// ── Static response fallback (if no Gemini API key) ───────────────────────
+function generateFallback(intent: Intent, message: string, products: KaprukaProduct[]): string {
+  switch (intent) {
+    case "product":
+      return products.length > 0
+        ? `I found ${products.length} matching products on Kapruka for "${message}". Click "Buy Now" on any product to start checkout.`
+        : `I searched the Kapruka catalog for "${message}". Please refine your search with more specific keywords.`;
+    case "category_browse":
+      return products.length > 0
+        ? `I found ${products.length} products in matching Kapruka categories. Click "Buy Now" on any product to start checkout.`
+        : `I searched Kapruka categories for "${message}" but couldn't find matches. Please be more specific.`;
+    case "delivery":
+      return "I can check Kapruka Grasshoppers delivery availability and rates to any Sri Lankan city.";
+    case "service":
+      return "I can connect you with verified home service technicians in your area.";
+    case "qa":
+      return "Kapruka accepts Credit/Debit cards, bank transfers, and cash on delivery for select areas.";
+    case "order_history":
+      return products.length > 0
+        ? `I found ${products.length} past purchases. Click on any product to view details or add it to your cart.`
+        : "I couldn't find any past orders matching that description.";
+  }
+}
+
+// ── Accessory Noise Dictionary ─────────────────────────────────────────────
+const ACCESSORY_NOISE: Record<string, string[]> = {
+  shoe:   ["rack", "stand", "organizer", "organiser", "polish", "spray", "protector", "insert", "sole", "shelf", "cabinet", "drawer", "tree", "horn", "brush"],
+  cake:   ["mold", "mould", "tin", "box", "board", "stand", "candle", "cutter", "topper", "tray", "server", "lifter", "wheel"],
+  bag:    ["stand", "rack", "hook", "hanger", "clip"],
+  watch:  ["stand", "box", "winder", "case", "storage"],
+  flower: ["pot", "seed", "fertilizer", "scissors", "wire", "foam", "tape", "preserver"],
+  phone:  ["case", "cover", "holder", "stand", "charger", "protector", "grip", "mount"],
+  lamp:   ["shade", "bulb", "holder", "socket", "switch"],
+  bottle: ["opener", "cap", "rack", "brush", "warmer", "cooler", "stopper"],
+};
+
+function getPrimaryNounVariants(baseTerm: string): string[] {
+  const words = baseTerm.trim().toLowerCase().split(/\s+/);
+  const noun = words[words.length - 1];
