@@ -2290,3 +2290,74 @@ Respond ONLY with valid JSON: {"kept_items":[{"id":"id1","score":95}],"reason":"
             reason: { type: "STRING" },
           },
           required: ["kept_items", "reason"],
+        },
+      },
+    });
+
+    let text = (result.text || "{}").trim().replace(/```json/i, "").replace(/```/g, "").trim();
+    const parsed = JSON.parse(text);
+    const keptItems = Array.isArray(parsed?.kept_items) ? parsed.kept_items : [];
+
+    const scoreMap = new Map<string, number>();
+    for (const item of keptItems) {
+      scoreMap.set(item.id, item.score);
+    }
+
+    const filtered = productsToCheck.filter((p) => scoreMap.has(p.id));
+    const combined = filtered.map((p) => {
+      return {
+        ...p,
+        _relevanceScore: scoreMap.get(p.id) ?? 1
+      };
+    });
+
+    // Sort in descending order of relevance score
+    combined.sort((a, b) => {
+      const scoreA = (a as any)._relevanceScore ?? 0;
+      const scoreB = (b as any)._relevanceScore ?? 0;
+      return scoreB - scoreA;
+    });
+
+    console.log(`[LLM Validator] "${userQuery.substring(0, 40)}": kept ${filtered.length}/${productsToCheck.length}. Reason: ${parsed?.reason || "n/a"}`);
+    return combined;
+  } catch (err) {
+    console.error(`[LLM Validator] Failed for "${userQuery.substring(0, 40)}":`, (err as Error).message);
+    return products;
+  }
+}
+
+function extractFirstJsonArray(text: string): string {
+  const start = text.indexOf("[");
+  if (start === -1) return text;
+
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (char === "\\") {
+      escape = true;
+      continue;
+    }
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (!inString) {
+      if (char === "[") {
+        depth++;
+      } else if (char === "]") {
+        depth--;
+        if (depth === 0) {
+          return text.substring(start, i + 1);
+        }
+      }
+    }
+  }
+  return text;
+}
