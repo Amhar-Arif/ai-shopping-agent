@@ -2196,3 +2196,97 @@ const ACCESSORY_NOISE: Record<string, string[]> = {
 function getPrimaryNounVariants(baseTerm: string): string[] {
   const words = baseTerm.trim().toLowerCase().split(/\s+/);
   const noun = words[words.length - 1];
+  if (!noun) return [];
+  const variants = new Set<string>([noun]);
+  if (noun.endsWith("ies") && noun.length > 3) { variants.add(noun.slice(0, -3) + "y"); }
+  else if (noun.endsWith("es") && noun.length > 3) { variants.add(noun.slice(0, -2)); variants.add(noun.slice(0, -1)); }
+  else if (noun.endsWith("s") && noun.length > 3) { variants.add(noun.slice(0, -1)); }
+  else { variants.add(noun + "s"); variants.add(noun + "es"); }
+  return Array.from(variants);
+}
+
+function scoreAndFilterProducts(products: KaprukaProduct[], baseTerm: string): KaprukaProduct[] {
+  const cleanTerm = baseTerm.trim().toLowerCase();
+  const queryTokens = cleanTerm.split(/\s+/).filter((w) => w.length > 1);
+  const noun = cleanTerm.split(/\s+/).pop() || cleanTerm;
+  const nounVariants = getPrimaryNounVariants(cleanTerm);
+  const noiseWords = ACCESSORY_NOISE[noun] || [];
+
+  return products
+    .map((product) => {
+      const nameLower = product.name.toLowerCase();
+      let score = 0;
+      const hasNoun = nounVariants.some((variant) => new RegExp(`\\b${variant}\\b`, "i").test(nameLower));
+      if (hasNoun) score += 10;
+      if (noiseWords.length > 0) {
+        const matchesNoise = noiseWords.some((noise) => new RegExp(`\\b${noise}\\b`, "i").test(nameLower));
+        if (matchesNoise) {
+          const userWantsThisAccessory = queryTokens.some((t) => noiseWords.includes(t));
+          if (!userWantsThisAccessory) score -= 15;
+        }
+      }
+      if (nameLower.includes(cleanTerm)) score += 15;
+      if (nameLower.startsWith(cleanTerm)) score += 5;
+      const matchedTokens = queryTokens.filter((token) => new RegExp(`\\b${token}\\b`, "i").test(nameLower));
+      score += matchedTokens.length === queryTokens.length ? 10 : matchedTokens.length * 3;
+      return { ...product, _relevanceScore: score };
+    })
+    .sort((a, b) => b._relevanceScore - a._relevanceScore);
+}
+
+// ── LLM Relevance Validator ────────────────────────────────────────────────
+async function llmValidateRelevance(
+  products: KaprukaProduct[],
+  userQuery: string,
+  aiClient: GoogleGenAI,
+  fastModel: string
+): Promise<KaprukaProduct[]> {
+  if (products.length === 0) return [];
+  const productsToCheck = products;
+  const productList = productsToCheck.map((p, i) => `${i + 1}. [${p.id}] ${p.name}`).join("\n");
+
+  const prompt = `You are a product relevance validator for a e-commerce search agent.
+
+User's query: "${userQuery}"
+
+For each product below, decide if it should be kept and assign a relevance score (1-100).
+- KEEP (Score > 0): The product IS what the user might want or related.
+- DISCARD: The product only shares a keyword but is categorically different, or is completely irrelevant.
+
+Score criteria:
+- 90-100: Exact match to user intent.
+- 50-89: Good match, highly relevant.
+- 1-49: Loosely related but still valid.
+
+Examples:
+- Searching "shoes" → sandals, boots, sneakers = KEEP (high score). Shoe rack, shoe box = DISCARD.
+- Searching "cake" → birthday cake = KEEP. Cake mold = DISCARD.
+
+Products:
+${productList}
+
+Respond ONLY with valid JSON: {"kept_items":[{"id":"id1","score":95}],"reason":"one-line explanation"}`;
+
+  try {
+    const result = await aiClient.models.generateContent({
+      model: fastModel,
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            kept_items: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  id: { type: "STRING" },
+                  score: { type: "INTEGER" }
+                },
+                required: ["id", "score"]
+              }
+            },
+            reason: { type: "STRING" },
+          },
+          required: ["kept_items", "reason"],
