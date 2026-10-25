@@ -85,3 +85,74 @@ Output format MUST be: ["Completion 1", "Completion 2", "Completion 3"]`;
 
     let responseText = result.text || "[]";
     
+    // Clean markdown code blocks if they are present in the response
+    if (responseText.includes("```")) {
+      responseText = responseText.replace(/```json/i, "").replace(/```/g, "");
+    }
+    responseText = responseText.trim();
+    responseText = extractFirstJsonArray(responseText);
+
+    let suggestions: string[] = [];
+    try {
+      const parsed = JSON.parse(responseText);
+      if (Array.isArray(parsed)) {
+        suggestions = parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+      }
+    } catch (err) {
+      console.error("[Autocomplete API] JSON parse failed:", err, "Response was:", responseText);
+    }
+
+    // Save to server-side cache
+    if (serverCache.size >= MAX_CACHE_SIZE) {
+      const oldestKey = serverCache.keys().next().value;
+      if (oldestKey) {
+        serverCache.delete(oldestKey);
+      }
+    }
+    serverCache.set(cacheKey, {
+      suggestions: suggestions.slice(0, 3),
+      timestamp: Date.now()
+    });
+
+    return NextResponse.json({ suggestions: suggestions.slice(0, 3) });
+  } catch (error) {
+    console.error("[Autocomplete API] Critical error:", error);
+    return NextResponse.json({ suggestions: [] }, { status: 500 });
+  }
+});
+
+function extractFirstJsonArray(text: string): string {
+  const start = text.indexOf("[");
+  if (start === -1) return text;
+  
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (char === "\\") {
+      escape = true;
+      continue;
+    }
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (!inString) {
+      if (char === "[") {
+        depth++;
+      } else if (char === "]") {
+        depth--;
+        if (depth === 0) {
+          return text.substring(start, i + 1);
+        }
+      }
+    }
+  }
+  return text;
+}
