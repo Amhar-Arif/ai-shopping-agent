@@ -72,3 +72,64 @@ export async function getCheckoutState(chatSessionId: string): Promise<CheckoutS
     };
   } catch (err) {
     console.error("[CheckoutContext] getCheckoutState failed:", err);
+    return null;
+  }
+}
+
+/** Create or update the checkout state for a chat session. */
+export async function saveCheckoutState(
+  chatSessionId: string,
+  state: CheckoutState
+): Promise<void> {
+  try {
+    const combinedConfirmedAddress = state.confirmedAddress
+      ? { ...(state.confirmedAddress as any), checkoutUrl: state.checkoutUrl, orderId: state.orderId }
+      : state.checkoutUrl || state.orderId
+      ? { checkoutUrl: state.checkoutUrl, orderId: state.orderId }
+      : null;
+
+    await (prisma as any).checkoutSession.upsert({
+      where: { chatSessionId },
+      update: {
+        phase: state.phase,
+        cartItems: state.cartItems,
+        product: state.product ?? null,
+        confirmedQty: state.confirmedQty ?? null,
+        confirmedAddress: combinedConfirmedAddress,
+        savedAddress: state.savedAddress ?? null,
+        geocodedLocation: state.geocodedLocation ?? null,
+        paymentMethod: state.paymentMethod ?? null,
+        deliveryDate: state.deliveryDate ?? null,
+        personalMessage: state.personalMessage ?? null,
+        deliveryFeeLKR: state.deliveryFeeLKR ?? null,
+      },
+      create: {
+        chatSessionId,
+        phase: state.phase,
+        cartItems: state.cartItems,
+        product: state.product ?? null,
+        confirmedQty: state.confirmedQty ?? null,
+        confirmedAddress: combinedConfirmedAddress,
+        savedAddress: state.savedAddress ?? null,
+        geocodedLocation: state.geocodedLocation ?? null,
+        paymentMethod: state.paymentMethod ?? null,
+        deliveryDate: state.deliveryDate ?? null,
+        personalMessage: state.personalMessage ?? null,
+        deliveryFeeLKR: state.deliveryFeeLKR ?? null,
+      },
+    });
+  } catch (err) {
+    console.error("[CheckoutContext] saveCheckoutState failed:", err);
+  }
+}
+
+/** Delete the checkout session (on order confirmed or checkout cancelled). */
+export async function clearCheckoutState(chatSessionId: string): Promise<void> {
+  try {
+    await (prisma as any).checkoutSession.deleteMany({
+      where: { chatSessionId },
+    });
+  } catch (err) {
+    console.error("[CheckoutContext] clearCheckoutState failed:", err);
+  }
+}
