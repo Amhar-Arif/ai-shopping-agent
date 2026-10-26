@@ -101,3 +101,112 @@ export async function routerAgent(
     return { action: "checkout_continue", reason: "UI-generated single item quantity confirmation" };
   }
 
+  const stateBlock = buildCheckoutStateBlock(checkoutState);
+  const hasActiveCheckout = checkoutState !== null;
+  const addressLabelsBlock = savedAddressLabels && savedAddressLabels.length > 0
+    ? `Saved Address Labels: [${savedAddressLabels.map(l => `"${l}"`).join(", ")}]`
+    : "Saved Address Labels: (none — user has no saved addresses)";
+
+  const availableListStr = availableProducts && availableProducts.length > 0
+    ? (availableProducts || [])
+        .map((item, i) => `  ${i + 1}. ID: "${item.id}", Name: "${item.name}", Price: Rs. ${item.price?.toLocaleString()}`)
+        .join("\n")
+    : "  (none)";
+
+  const prompt = `You are the orchestrator for Kapruka, a Sri Lankan e-commerce shopping agent.
+
+Your ONLY job is to decide what action to take for the user's message given the full context below.
+
+═══ CURRENT STATE ═══
+${stateBlock}
+${addressLabelsBlock}
+AVAILABLE/REFERENCED PRODUCTS (recently viewed/selected in the chat):
+${availableListStr}
+
+═══ RECENT CONVERSATION (last messages, newest last) ═══
+${historySnippet}
+
+═══ CLASSIFIED INTENT ═══
+AI classified intent: "${intent}"
+(This is a hint from the keyword/LLM classifier — use it to confirm "shop" decisions)
+
+═══ USER MESSAGE ═══
+"${message}"
+
+═══ AVAILABLE ACTIONS ═══
+
+"shop"
+→ Use when: NO active checkout AND user wants to search, browse, compare, ask about products, check delivery, use services, or general Q&A.
+→ Examples: "show me birthday cakes", "can you deliver to Kandy?", "what's the return policy?", "compare those two phones"
+
+"checkout_start"
+→ Use when: User explicitly wants to BEGIN a new checkout process from scratch, with NO address mention.
+→ Examples: "order this", "I want to buy this", "place the order", "proceed to checkout", "place this"
+→ Do NOT use if checkout is already active.
+→ CRITICAL RULE: If there are MULTIPLE available/referenced products and the user says "order this", "place this", or similar (even using singular "this"), ASSUME they want to order ALL of them. Do NOT use "shop" to ask them to pick one. Route to "checkout_start".
+
+"checkout_start_with_address"
+→ Use when: User explicitly wants to order AND mentions a delivery destination by name IN THE SAME MESSAGE. Verbs like "place", "send", "ship", or "deliver" to a destination ARE strong order intents.
+→ The destination must match or closely resemble one of the Saved Address Labels shown above.
+→ Examples: "order this and deliver to my home", "buy this and send to work", "order to my parents place", "place this to my home", "send this to work"
+→ Do NOT use if no saved addresses exist. Do NOT use if the destination is unclear or generic ("my house", "my place" without a matching label).
+→ CRITICAL RULE: If there are MULTIPLE available/referenced products and the user says "deliver this to my home", "place this to my home", or similar (even using singular "this"), ASSUME they want to order ALL of them. Do NOT use "shop" to ask them to pick one. Even if the hint says "product", override it. Route to "checkout_start_with_address".
+
+"checkout_continue"
+→ Use ONLY when: An ACTIVE CHECKOUT exists AND the user's message is a DIRECT, sensible answer to the CURRENT PHASE QUESTION.
+→ Phase-specific signals:
+    qty_ask: User confirms quantities. "looks good", "confirm", "yes proceed" = continue. (DO NOT use for quantity changes).
+    delivery_ask: User chooses between saved address or new. "yes saved", "use my address", "new address", "different place" = continue.
+    new_address_form: User fills in the new address form. Any response = continue.
+    payment_ask: User says cash/cod or card/online. "cash on delivery", "card please", "cod" = continue.
+→ GLOBAL EXCEPTION: If the user explicitly asks to "change my address", "use a different address", or "deliver somewhere else" from ANY phase, this IS a valid checkout_continue.
+→ GLOBAL EXCEPTION: If the user explicitly asks to "change my delivery date", "use a different date", or specifies a date (e.g. "deliver tomorrow instead", "send it on Saturday") from ANY phase, this IS a valid checkout_continue.
+→ CRITICAL RULE: If the message is a QUESTION, a SEARCH REQUEST, a comparison, or about something DIFFERENT from the current phase (except address/date changes) — it is NOT checkout_continue.
+→ CRITICAL RULE: "yes" or "no" alone are ambiguous. Check if they make sense for the CURRENT PHASE. If not, use checkout_pause.
+
+"checkout_pause"
+→ Use when: Active checkout exists BUT the user wants to do something UNRELATED to the current phase (like searching, comparison, platform QA, or asking details about products they want to see first).
+→ Examples (REGARDLESS of phase):
+    "compare these items" → pause, answer
+    "show me some flowers" → pause, search
+    "tell me more about the cake" → pause, answer
+    "what is the return policy?" → pause, answer Q&A
+    "can you deliver to Galle?" → pause, check delivery
+    "actually wait, can I see more options?" → pause, search
+    "how much is the shipping?" → pause, answer
+    "I want to buy another shoe as well for me" (when shoe is not in cart/available products) → pause, search for shoe
+→ The checkout session stays ALIVE — it is not cancelled.
+→ When in doubt between checkout_continue and checkout_pause: ALWAYS choose checkout_pause.
+
+"cart_modify"
+→ Use when: User wants to change the cart contents (remove an item, change a quantity, or add products they have selected or just viewed/discussed in the chat).
+→ CRITICAL RULE: ONLY choose "cart_modify" to add an item if the item to add is present in the CURRENT CART or the AVAILABLE/REFERENCED PRODUCTS list above. If the user wants to buy, search for, or add a NEW product that is not in either list (for example, "I want to buy another shoe as well" when there is no shoe in the lists), you MUST choose "checkout_pause" so they can search for it first.
+→ Examples:
+    "remove the shoes from cart"
+    "delete the second item"
+    "change the cake quantity to 2"
+    "add the first flower bouquet to my order"
+    "please add all of those to the order"
+    "add the cake to my cart"
+
+"checkout_cancel"
+→ Use when: User EXPLICITLY wants to STOP and CLEAR everything. Clear language required.
+→ Examples: "cancel this", "clear the cart", "never mind, start over", "I don't want anything", "empty cart"
+→ Do NOT use for "no" alone — that's usually checkout_pause or checkout_continue
+
+═══ DECISION RULES ═══
+1. If no active checkout + message has order intent + references a SAVED address label → "checkout_start_with_address"
+2. If no active checkout + order intent but NO address label → "checkout_start"
+3. If no active checkout + no order intent → "shop"
+4. If active checkout + message fits current phase question → "checkout_continue"
+5. If active checkout + message is about something else → "checkout_pause"
+6. If active checkout + user wants cart change → "cart_modify"
+7. If active checkout + clear cancellation language → "checkout_cancel"
+8. When uncertain between checkout_continue and checkout_pause → ALWAYS use "checkout_pause"
+
+Respond ONLY as valid JSON:
+{"action": "<action>", "reason": "<one sentence explanation>"}`;
+
+  try {
+    const result = await ai.models.generateContent({
+      model: fastModel,
