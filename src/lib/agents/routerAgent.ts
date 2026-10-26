@@ -210,3 +210,85 @@ Respond ONLY as valid JSON:
   try {
     const result = await ai.models.generateContent({
       model: fastModel,
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            action: { type: "STRING" },
+            reason: { type: "STRING" },
+          },
+          required: ["action", "reason"],
+        },
+      },
+    });
+
+    const raw = (result.text || "{}").trim();
+    const parsed = JSON.parse(raw);
+    const action = parsed.action as RouterAction;
+    const validActions: RouterAction[] = [
+      "shop", "checkout_start", "checkout_start_with_address", "checkout_continue",
+      "checkout_pause", "cart_modify", "checkout_cancel",
+    ];
+
+    if (!validActions.includes(action)) {
+      console.warn(`[RouterAgent] Invalid action "${action}" — defaulting to ${hasActiveCheckout ? "checkout_pause" : "shop"}`);
+      return {
+        action: hasActiveCheckout ? "checkout_pause" : "shop",
+        reason: "Invalid action returned by LLM, safe fallback applied",
+      };
+    }
+
+    // Safety: checkout_continue requires active checkout
+    if (action === "checkout_continue" && !hasActiveCheckout) {
+      return { action: "shop", reason: "checkout_continue requested but no active checkout — routed to shop" };
+    }
+
+    // ── Phase 5: Search-pattern safety guard ────────────────────────────────
+    // If the LLM decided checkout_continue or cart_modify but the message looks like a search/browse
+    // or new product request, override to checkout_pause.
+    if ((action === "checkout_continue" || action === "cart_modify") && hasActiveCheckout) {
+      const searchOrBuyPatterns = /\b(show me|find|search|look for|browse|what about|any other|other options|different|compare|recommend|suggest|available|see more|more options|something else|instead|actually|never mind|wait|hold on|buy\s+(another|a|an|some|more|the\s+other|new)|add\s+(another|a|an|some|more|the\s+other|new)|order\s+(another|a|an|some|more|the\s+other|new))\b/i;
+      const questionWords = /^(what|which|how|where|when|why|is there|are there|can you|do you|could you)/i;
+      if (searchOrBuyPatterns.test(message) || questionWords.test(message.trim())) {
+        let isMatched = false;
+        
+        // Bypass safety override for address, location, or delivery date modification requests
+        const isAddressOrDateChange = /\b(address|location|place|destination|date|tomorrow|saturday|sunday|monday|tuesday|wednesday|thursday|friday|weekday|deliver|send|ship)\b/i.test(message);
+        if (isAddressOrDateChange) {
+          isMatched = true;
+        }
+
+        if (action === "cart_modify" && !isMatched) {
+          const lowerMsg = message.toLowerCase();
+          const allItems = [...(checkoutState?.cartItems || []), ...(availableProducts || [])];
+          for (const item of allItems) {
+            const nameWords = item.name.toLowerCase().split(/\s+/).filter((w: string) => w.length > 2);
+            if (nameWords.some((word: string) => lowerMsg.includes(word))) {
+              isMatched = true;
+              break;
+            }
+          }
+        }
+        if (!isMatched) {
+          console.log(`[RouterAgent] Safety override: ${action} → checkout_pause (search/buy pattern detected in: "${message.substring(0, 60)}")`);
+          return {
+            action: "checkout_pause",
+            reason: `Safety override: message looks like a search/browse/buy query for a new product, not a checkout/cart modification answer`,
+          };
+        }
+      }
+    }
+
+    console.log(`[RouterAgent] "${message.substring(0, 60)}" → ${action} (${parsed.reason})`);
+    return { action, reason: parsed.reason };
+  } catch (err) {
+    console.error("[RouterAgent] LLM call failed:", (err as Error).message);
+    // Safe fallback: pause if checkout active, otherwise shop
+    return {
+      action: hasActiveCheckout ? "checkout_pause" : "shop",
+      reason: "LLM error — safe fallback applied",
+    };
+  }
+}
