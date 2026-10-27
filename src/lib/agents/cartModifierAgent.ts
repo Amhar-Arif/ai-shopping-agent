@@ -96,3 +96,79 @@ Respond ONLY as valid JSON:
   "itemId": "<matched item id or null>",
   "itemName": "<matched item name or null>",
   "newQty": <number or null>,
+  "itemsToAdd": [{"id": "<id>", "quantity": <number>}] or null,
+  "responseText": "<1 sentence>"
+}`;
+
+  // LLM-determined modification + result
+  let modification: {
+    type: CartModificationType;
+    itemId: string | null;
+    itemName: string | null;
+    newQty: number | null;
+    itemsToAdd?: { id: string; quantity: number }[] | null;
+    responseText: string;
+  };
+
+  try {
+    const result = await ai.models.generateContent({
+      model: fastModel,
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            type: { type: "STRING" },
+            itemId: { type: "STRING", nullable: true },
+            itemName: { type: "STRING", nullable: true },
+            newQty: { type: "NUMBER", nullable: true },
+            itemsToAdd: {
+              type: "ARRAY",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  id: { type: "STRING" },
+                  quantity: { type: "NUMBER" },
+                },
+                required: ["id", "quantity"],
+              },
+              nullable: true,
+            },
+            responseText: { type: "STRING" },
+          },
+          required: ["type", "itemId", "itemName", "newQty", "responseText"],
+        },
+      },
+    });
+
+    const raw = (result.text || "{}").trim();
+    modification = JSON.parse(raw);
+    console.log(`[CartModifierAgent] type="${modification.type}" item="${modification.itemName}" itemsToAddCount=${modification.itemsToAdd?.length ?? 0}`);
+  } catch (err) {
+    console.error("[CartModifierAgent] LLM call failed:", (err as Error).message);
+    return {
+      type: "remove",
+      itemId: null,
+      itemName: null,
+      newQty: null,
+      responseText: "I had trouble understanding that. Could you clarify which item you'd like to change?",
+      updatedCart: currentCart,
+    };
+  }
+
+  // Apply the modification to produce the updated cart
+  let updatedCart = [...currentCart];
+  const { type, itemId, newQty, itemsToAdd } = modification;
+
+  if (type === "add" && Array.isArray(itemsToAdd) && itemsToAdd.length > 0) {
+    for (const addReq of itemsToAdd) {
+      const productDetail = (availableProducts || []).find((p) => String(p.id).trim().toLowerCase() === String(addReq.id).trim().toLowerCase());
+      if (productDetail) {
+        const existingIdx = updatedCart.findIndex((item) => String(item.id).trim().toLowerCase() === String(addReq.id).trim().toLowerCase());
+        if (existingIdx > -1) {
+          updatedCart[existingIdx].quantity += addReq.quantity;
+        } else {
+          updatedCart.push({
+            id: productDetail.id,
+            name: productDetail.name || productDetail.title || "Kapruka Product",
