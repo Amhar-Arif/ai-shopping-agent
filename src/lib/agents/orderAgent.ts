@@ -207,3 +207,92 @@ Respond ONLY as valid JSON matching exactly this schema:
   "requiresDeliveryCheck": <boolean>
 }`;
 
+  const fallbackOutput = (stayPhase = true): OrderAgentOutput => ({
+    nextPhase: stayPhase ? "stay" : phase as OrderAgentOutput["nextPhase"],
+    stay: stayPhase,
+    extractedData: {},
+    responseText: getPhaseRepeatText(phase, savedAddress, cartItems),
+    requiresGeocode: false,
+    requiresOrderPlace: false,
+    requiresDeliveryCheck: false,
+  });
+
+  try {
+    const result = await ai.models.generateContent({
+      model: reasoningModel,
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            nextPhase: { type: "STRING" },
+            stay: { type: "BOOLEAN" },
+            extractedData: {
+              type: "OBJECT",
+              properties: {
+                quantity: { type: "NUMBER", nullable: true },
+                updatedCartItems: { type: "ARRAY", items: { type: "OBJECT" }, nullable: true },
+                usesSavedAddress: { type: "BOOLEAN", nullable: true },
+                selectedAddressId: { type: "STRING", nullable: true },
+                paymentMethod: { type: "STRING", nullable: true },
+                deliveryDate: { type: "STRING", nullable: true },
+                personalMessage: { type: "STRING", nullable: true },
+              },
+              required: [
+                "quantity",
+                "updatedCartItems",
+                "usesSavedAddress",
+                "selectedAddressId",
+                "paymentMethod",
+                "deliveryDate",
+                "personalMessage",
+              ],
+            },
+            responseText: { type: "STRING" },
+            requiresGeocode: { type: "BOOLEAN" },
+            requiresOrderPlace: { type: "BOOLEAN" },
+            requiresDeliveryCheck: { type: "BOOLEAN" },
+          },
+          required: ["nextPhase", "stay", "extractedData", "responseText", "requiresGeocode", "requiresOrderPlace", "requiresDeliveryCheck"],
+        },
+      },
+    });
+
+    const raw = (result.text || "{}").trim();
+    const parsed = JSON.parse(raw) as OrderAgentOutput;
+
+    console.log(`[OrderAgent] phase="${phase}" → nextPhase="${parsed.nextPhase}" stay=${parsed.stay} requiresDeliveryCheck=${parsed.requiresDeliveryCheck}`);
+    return parsed;
+  } catch (err) {
+    console.error("[OrderAgent] LLM call failed:", (err as Error).message);
+    return fallbackOutput(true);
+  }
+}
+
+/** Generates a fallback "repeat this phase question" text. */
+function getPhaseRepeatText(
+  phase: string,
+  savedAddress?: { address: string; city: string } | null,
+  cartItems?: CartItem[]
+): string {
+  switch (phase) {
+    case "qty_ask":
+      if (cartItems && cartItems.length > 0) {
+        return "Please confirm the quantities for your cart items, or remove any you don't need.";
+      }
+      return "How many units would you like to order?";
+    case "delivery_ask":
+      return savedAddress
+        ? `Should I deliver to your saved address at **${savedAddress.address}, ${savedAddress.city}**, or would you like a different location?`
+        : "Please select a delivery address below, or add a new one.";
+    case "new_address_form":
+      return "Please fill in your name, phone, and location in the form below, then pin your exact address on the map.";
+    case "delivery_date_ask":
+      return "When would you like your order delivered? Please pick a date from the options below, and feel free to add a personal message for the recipient!";
+    case "payment_ask":
+      return "How would you like to pay? Please choose **Cash on Delivery** or **Card Payment**.";
+    default:
+      return "I didn't quite understand that. Could you please clarify?";
+  }
+}
