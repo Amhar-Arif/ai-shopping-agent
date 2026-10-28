@@ -172,3 +172,47 @@ Respond ONLY as valid JSON:
           updatedCart.push({
             id: productDetail.id,
             name: productDetail.name || productDetail.title || "Kapruka Product",
+            price: productDetail.price || 0,
+            quantity: addReq.quantity || 1,
+            imageUrl: productDetail.imageUrl || productDetail.image,
+            inStock: productDetail.inStock !== false,
+            stockQty: productDetail.stockCount ?? undefined,
+          });
+        }
+      }
+    }
+  } else if (itemId) {
+    const lowerItemId = String(itemId).trim().toLowerCase();
+    if (type === "remove") {
+      updatedCart = updatedCart.filter((item) => String(item.id).trim().toLowerCase() !== lowerItemId);
+    } else if (type === "update_qty" && typeof newQty === "number" && newQty > 0) {
+      updatedCart = updatedCart.map((item) =>
+        String(item.id).trim().toLowerCase() === lowerItemId ? { ...item, quantity: newQty } : item
+      );
+    }
+  }
+
+  // Construct itemsToAdd response metadata if type is add
+  const mappedItemsToAdd = type === "add" && Array.isArray(itemsToAdd)
+    ? itemsToAdd.map((addReq) => {
+        const prod = (availableProducts || []).find((p) => String(p.id).trim().toLowerCase() === String(addReq.id).trim().toLowerCase());
+        return {
+          id: addReq.id,
+          name: prod?.name || prod?.title || "Product",
+          price: prod?.price || 0,
+          quantity: addReq.quantity,
+          imageUrl: prod?.imageUrl || prod?.image,
+        };
+      })
+    : null;
+
+  return {
+    type: modification.type,
+    itemId: modification.itemId,
+    itemName: modification.itemName,
+    newQty: modification.newQty,
+    itemsToAdd: mappedItemsToAdd,
+    responseText: modification.responseText,
+    updatedCart,
+  };
+}
