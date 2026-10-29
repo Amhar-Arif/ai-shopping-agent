@@ -204,3 +204,61 @@ Respond ONLY as valid JSON:
                         mainCategory: { type: "STRING" },
                         subcategory: { type: "STRING" },
                         url: { type: "STRING" },
+                        reason: { type: "STRING" },
+                      },
+                      required: ["mainCategory", "subcategory", "url", "reason"],
+                    },
+                  },
+                },
+                required: ["groupName", "categories"],
+              },
+            },
+            responseIntro: { type: "STRING" },
+          },
+          required: ["categoryGroups", "responseIntro"],
+        },
+      },
+    });
+
+    const raw = (result.text || "{}").trim();
+    const parsed: CategoryBrowseDecision = JSON.parse(raw);
+
+    // Validate returned URLs against the real category tree
+    const verifiedGroups = [];
+    let totalVerified = 0;
+
+    for (const group of parsed.categoryGroups ?? []) {
+      const verifiedCategories = (group.categories ?? []).filter((entry) => {
+        if (validUrls.has(entry.url)) return true;
+        console.error(`[CategoryBrowseAgent] Filtered out invalid URL: "${entry.url}"`);
+        return false;
+      });
+
+      if (verifiedCategories.length > 0) {
+        verifiedGroups.push({
+          groupName: group.groupName,
+          categories: verifiedCategories
+        });
+        totalVerified += verifiedCategories.length;
+      }
+    }
+
+    console.log(
+      `[CategoryBrowseAgent] "${message.substring(0, 60)}" → ${totalVerified} categories matched across ${verifiedGroups.length} groups`,
+    );
+
+    return {
+      categoryGroups: verifiedGroups,
+      responseIntro:
+        parsed.responseIntro ||
+        "Here are the categories I found for your query:",
+    };
+  } catch (err) {
+    console.error(
+      "[CategoryBrowseAgent] LLM call failed:",
+      (err as Error).message,
+    );
+    // Attempt a simple keyword fallback before giving up
+    return fallbackMatch(message, categoryTree);
+  }
+}
