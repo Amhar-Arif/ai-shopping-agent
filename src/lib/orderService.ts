@@ -96,3 +96,79 @@ export async function placeOrderInternally(params: OrderRequestParams) {
       : (priceLKR || 0) * (quantity || 1))) + (deliveryFeeLKR || 0),
     checkoutUrl: orderResult.checkoutUrl,
     expiresAt: orderResult.expiresAt,
+  };
+
+  // Save checkoutLink card message in ChatMessage database
+  const isCOD = paymentMethod === "cod";
+  let confirmContent = "";
+  if (items && items.length > 0) {
+    const itemsListStr = items.map((i: any) => `${i.quantity}x **${i.productName}**`).join(", ");
+    confirmContent = isCOD
+      ? `Your **Cash on Delivery** order for ${itemsListStr} has been placed! 🎉 Our courier will deliver it to ${recipient?.city || "your address"}. Please have Rs. ${checkoutLink.priceLKR.toLocaleString()} ready upon delivery.`
+      : `I've generated a secure checkout link for your items (${itemsListStr}). Please complete the payment within 60 minutes.`;
+  } else {
+    confirmContent = isCOD
+      ? `Your **Cash on Delivery** order for **${checkoutLink.productTitle}** has been placed! 🎉 Our courier will deliver it to ${recipient?.city || "your address"}. Please have Rs. ${checkoutLink.priceLKR.toLocaleString()} ready upon delivery.`
+      : `I've generated a secure checkout link for **${checkoutLink.productTitle}**. Please complete the payment within 60 minutes.`;
+  }
+
+  await prisma.chatMessage.create({
+    data: {
+      sessionId,
+      role: "assistant",
+      content: confirmContent,
+      thoughtProcess: JSON.stringify({
+        intent: "product",
+        steps: [{ step: "create_order", status: "completed", content: `Created ${isCOD ? "COD" : "card"} payment order.`, durationMs: 0 }],
+        checkoutLinks: isCOD ? undefined : [checkoutLink],
+      }),
+    },
+  });
+
+  // Optionally save the order in database for registered users
+  if (userId && userId !== "guest") {
+    try {
+      const userExists = await prisma.user.findUnique({ where: { id: userId } });
+      if (userExists) {
+        const orderItemsData = items && items.length > 0
+          ? items.map((i: any) => ({
+              productId: i.productId,
+              productName: i.productName || "Kapruka Product",
+              quantity: i.quantity,
+              priceLKR: i.priceLKR || 0,
+              imageUrl: i.imageUrl || null,
+            }))
+          : [
+              {
+                productId: productId || "",
+                productName: checkoutLink.productTitle,
+                quantity: quantity || 1,
+                priceLKR: priceLKR || 0,
+                imageUrl: imageUrl || null,
+              },
+            ];
+
+        await prisma.order.create({
+          data: {
+            id: orderResult.orderId || `ord-${Date.now()}`,
+            userId,
+            status: "pending",
+            totalLKR: checkoutLink.priceLKR,
+            kaprukaRef: orderResult.orderId || null,  // order_ref from MCP for tracking
+            deliveryDate: deliveryDate || null,
+            personalMessage: personalMessage || null,
+            items: {
+              create: orderItemsData,
+            },
+          },
+        });
+
+        // Sync address to user profile if it's a new delivery address
+        const currentAddresses = userExists.addresses && Array.isArray(userExists.addresses)
+          ? (userExists.addresses as any[])
+          : [];
+
+        const alreadySaved = currentAddresses.some((addrObj: any) => {
+          const line = (addrObj.addressLine || addrObj.address || "").trim().toLowerCase();
+          const c = (addrObj.city || "").trim().toLowerCase();
+          return line === address.trim().toLowerCase() && c === city.trim().toLowerCase();
