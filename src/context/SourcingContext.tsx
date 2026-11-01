@@ -569,3 +569,320 @@ export function SourcingProvider({ children }: { children: React.ReactNode }) {
       }
 
       const reader = res.body?.getReader();
+      const decoder = new TextDecoder();
+      if (!reader) {
+        throw new Error("No stream reader available");
+      }
+
+      let buffer = "";
+      let fullResponseText = "";
+      let inlineProducts: InlineProduct[] = [];
+      let followUpQuestions: string[] = [];
+      let deliveryResult: DeliveryResult | undefined;
+      let trackingResult: TrackingResult | undefined;
+
+      let serviceListing: ServiceListing | undefined;
+      let groundingSources: Array<{ title: string; uri: string }> = [];
+      let accumulatedSteps: Array<{ step: string; status: "running" | "completed"; content: string; durationMs?: number }> = [];
+      let checkoutFormProduct: InlineProduct | undefined = undefined;
+      let orderFlowProduct: InlineProduct | undefined = undefined;
+      let orderFlowStockStatus: "in_stock" | "out_of_stock" | "limited" | undefined = undefined;
+      let orderFlowStockQty: number | undefined = undefined;
+      let orderFlowStep: OrderFlowStepData | undefined = undefined;
+      let productGroups: ProductGroup[] = [];
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          const cleaned = line.trim();
+          if (!cleaned) continue;
+
+          if (cleaned.startsWith("data:")) {
+            const dataStr = cleaned.replace("data:", "").trim();
+            try {
+              const packet = JSON.parse(dataStr);
+
+              if (packet.type === "thought") {
+                // Per-pipeline steps carry a "term" field; use step+term as the unique key
+                const stepKey = packet.term ? `${packet.step}__${packet.term}` : packet.step;
+                const existingIdx = accumulatedSteps.findIndex(s => {
+                  const key = (s as any)._key;
+                  return key ? key === stepKey : s.step === packet.step && !(s as any)._key;
+                });
+                const stepObj = {
+                  _key: stepKey,
+                  step: packet.step,
+                  status: packet.status as "running" | "completed",
+                  content: packet.content,
+                  durationMs: packet.durationMs,
+                  terms: packet.terms as string[] | undefined,
+                  term: packet.term as string | undefined,
+                };
+                if (existingIdx !== -1) {
+                  accumulatedSteps[existingIdx] = stepObj;
+                } else {
+                  accumulatedSteps.push(stepObj);
+                }
+                setMessages(prev => prev.map(m =>
+                  m.id === aiMessageId ? { ...m, thinkingSteps: [...accumulatedSteps] } : m
+                ));
+
+              } else if (packet.type === "tool_call") {
+                setMessages(prev => prev.map(m =>
+                  m.id === aiMessageId
+                    ? {
+                        ...m,
+                        activeToolCall: { name: packet.name, args: packet.args },
+                        // Accumulate all parallel tool calls (deduplicated by name+query)
+                        activeToolCalls: [
+                          ...(m.activeToolCalls || []).filter(c =>
+                            !(c.name === packet.name && (c.args as Record<string, unknown>)?.query === (packet.args as Record<string, unknown>)?.query)
+                          ),
+                          { name: packet.name, args: packet.args }
+                        ],
+                      }
+                    : m
+                ));
+
+              } else if (packet.type === "tool_result") {
+                if (packet.result?.products) {
+                  inlineProducts = packet.result.products;
+                  setMessages(prev => prev.map(m =>
+                    m.id === aiMessageId
+                      ? { 
+                          ...m, 
+                          activeToolCall: null,
+                          activeToolCalls: [], // clear all parallel calls on result
+                          inlineProductsHeader: isComparisonQuery ? "Compared Products" : "Kapruka Products", 
+                          inlineProducts, 
+                          showViewProductsButton: true 
+                        }
+                      : m
+                  ));
+                }
+
+              } else if (packet.type === "group_ready") {
+                // Incremental update: merge this validated group into productGroups immediately
+                // This fires as soon as each pipeline finishes — no waiting for other pipelines
+                const newGroupTitle = (packet.term as string).replace(/\b\w/g, (c: string) => c.toUpperCase());
+                const newGroup: ProductGroup = {
+                  title: newGroupTitle,
+                  products: packet.products as InlineProduct[],
+                };
+                productGroups = [
+                  ...productGroups.filter(g => g.title.toLowerCase() !== newGroupTitle.toLowerCase()),
+                  newGroup,
+                ];
+                inlineProducts = productGroups.flatMap(g => g.products);
+
+                setMessages(prev => prev.map(m =>
+                  m.id === aiMessageId
+                    ? {
+                        ...m,
+                        productGroups: [...productGroups],
+                        inlineProducts: [...inlineProducts],
+                        inlineProductsHeader: "Kapruka Products",
+                        showViewProductsButton: inlineProducts.length > 0,
+                        // Clear active tool calls for this term
+                        activeToolCalls: (m.activeToolCalls || []).filter(c =>
+                          (c.args as Record<string, unknown>)?.query !== packet.term
+                        ),
+                      }
+                    : m
+                ));
+
+              } else if (packet.type === "product_groups") {
+                // Final aggregated groups (after all pipelines complete) — ensures consistency
+                productGroups = packet.groups as ProductGroup[];
+                inlineProducts = productGroups.flatMap(g => g.products);
+                setMessages(prev => prev.map(m =>
+                  m.id === aiMessageId
+                    ? { ...m, productGroups: [...productGroups], inlineProducts: [...inlineProducts] }
+                    : m
+                ));
+
+              } else if (packet.type === "delivery_result") {
+                deliveryResult = packet.result as DeliveryResult;
+                setMessages(prev => prev.map(m =>
+                  m.id === aiMessageId ? { ...m, activeToolCall: null, deliveryResult } : m
+                ));
+
+              } else if (packet.type === "tracking_result") {
+                trackingResult = packet.result as TrackingResult;
+                setMessages(prev => prev.map(m =>
+                  m.id === aiMessageId ? { ...m, activeToolCall: null, trackingResult } : m
+                ));
+
+              } else if (packet.type === "age_verification_required") {
+                setIsAgeVerificationRequired(true);
+
+              } else if (packet.type === "service_listing") {
+                serviceListing = packet.result as ServiceListing;
+                setMessages(prev => prev.map(m =>
+                  m.id === aiMessageId ? { ...m, activeToolCall: null, serviceListing } : m
+                ));
+
+              } else if (packet.type === "text") {
+                fullResponseText += packet.content;
+                setMessages(prev => prev.map(m => m.id === aiMessageId ? { ...m, text: fullResponseText } : m));
+
+              } else if (packet.type === "grounding_sources") {
+                if (packet.result) {
+                  groundingSources = packet.result;
+                  setMessages(prev => prev.map(m =>
+                    m.id === aiMessageId ? { ...m, groundingSources } : m
+                  ));
+                }
+
+              } else if (packet.type === "checkout_form") {
+                checkoutFormProduct = packet.product as InlineProduct;
+                setMessages(prev => prev.map(m =>
+                  m.id === aiMessageId ? { ...m, activeToolCall: null, checkoutFormProduct } : m
+                ));
+              } else if (packet.type === "order_flow") {
+                orderFlowProduct = packet.product as InlineProduct;
+                orderFlowStockStatus = packet.stockStatus as "in_stock" | "out_of_stock" | "limited" | undefined;
+                orderFlowStockQty = packet.stockQty as number | undefined;
+                setMessages(prev => prev.map(m =>
+                  m.id === aiMessageId
+                    ? { ...m, activeToolCall: null, orderFlowProduct, orderFlowStockStatus, orderFlowStockQty }
+                    : m
+                ));
+              } else if (packet.type === "order_flow_step") {
+                // New conversational phase-driven order flow
+                orderFlowStep = {
+                  phase: packet.phase,
+                  product: packet.product,
+                  cartItems: packet.cartItems,
+                  stockStatus: packet.stockStatus,
+                  stockQty: packet.stockQty,
+                  savedAddress: packet.savedAddress,
+                  savedAddresses: packet.savedAddresses,
+                  geocodedLocation: packet.geocodedLocation,
+                  confirmedQuantity: packet.confirmedQuantity,
+                  confirmedAddress: packet.confirmedAddress,
+                  paymentMethod: packet.paymentMethod,
+                  checkoutUrl: packet.checkoutUrl,
+                  orderId: packet.orderId,
+                  errorMessage: packet.errorMessage,
+                  deliveryDate: packet.deliveryDate,
+                  personalMessage: packet.personalMessage,
+                  deliveryCheckResult: packet.deliveryCheckResult,
+                } as OrderFlowStepData;
+
+                if (packet.savedAddresses && Array.isArray(packet.savedAddresses)) {
+                  setUserAddresses(packet.savedAddresses);
+                }
+
+                if (packet.cartItems && Array.isArray(packet.cartItems)) {
+                  // If the order was confirmed and succeeded, clear the active cart
+                  if (packet.phase === "confirmed" && packet.orderId && !packet.errorMessage) {
+                    setCartItems([]);
+                  } else {
+                    setCartItems(packet.cartItems);
+                  }
+                }
+
+                setMessages(prev => prev.map(m =>
+                  m.id === aiMessageId
+                    ? { ...m, activeToolCall: null, orderFlowStep }
+                    : m
+                ));
+              } else if (packet.type === "follow_ups") {
+                if (packet.questions) {
+                  followUpQuestions = packet.questions;
+                  setMessages(prev => prev.map(m =>
+                    m.id === aiMessageId
+                      ? { ...m, followUpText: "Continue with:", followUpSamples: followUpQuestions }
+                      : m
+                  ));
+                }
+              }
+            } catch (e) {
+              console.error("Failed to parse SSE data:", e, dataStr);
+            }
+          }
+        }
+      }
+
+      setIsGenerating(false);
+
+      if (currentSessionId && !window.location.pathname.startsWith(`/`)) {
+        // Keeping URL to just /
+      }
+
+      const finalMappedAi: Message = {
+        id: aiMessageId,
+        sender: "ai",
+        text: fullResponseText,
+        timestamp: new Date(),
+        thinkingSteps: accumulatedSteps,
+        inlineProductsHeader: inlineProducts.length > 0 ? "Kapruka Products" : undefined,
+        inlineProducts: inlineProducts.length > 0 ? inlineProducts : undefined,
+        productGroups: productGroups.length > 0 ? productGroups : undefined,
+        showViewProductsButton: inlineProducts.length > 0,
+        deliveryResult,
+        trackingResult,
+
+        serviceListing,
+        groundingSources: groundingSources.length > 0 ? groundingSources : undefined,
+        followUpText: followUpQuestions.length > 0 ? "Continue with:" : undefined,
+        followUpSamples: followUpQuestions.length > 0 ? followUpQuestions : undefined,
+        checkoutFormProduct,
+        orderFlowStep,
+        orderFlowProduct,
+        orderFlowStockStatus,
+        orderFlowStockQty,
+      };
+
+      setMessages(prev => prev.map(m => m.id === aiMessageId ? finalMappedAi : m));
+
+      setHistory(prev => prev.map(h => {
+        if (h.id === currentSessionId) {
+          return {
+            ...h,
+            messages: [...historyMessages.map(um => um.id === userMessageIdToUpdate ? { ...um, status: "sent" as const } : um), finalMappedAi]
+          };
+        }
+        return h;
+      }));
+
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") {
+        console.log("Generation aborted");
+      } else {
+        console.error("Failed to stream message response:", err);
+        setIsGenerating(false);
+        if (aiMessageId) {
+          setMessages(prev => prev.map(m =>
+            m.id === aiMessageId
+              ? {
+                  ...m,
+                  text: "Sorry, I encountered an error while processing your request. Please check your connection and try again."
+                }
+              : m
+          ));
+        }
+      }
+    }
+  };
+
+  const handleSuggestionClick = (suggestion?: string) => {
+    setIsChatting(true);
+    setActiveQueryText("");
+
+    const initialPrompt: Message = {
+      id: "initial-prompt",
+      sender: "ai",
+      text: "",
+      timestamp: new Date(),
+      isInitialPrompt: true,
+      samples: [
+        "Show me birthday cakes under Rs. 3,000",
+        "Can you deliver flowers to Kandy this Saturday?",
