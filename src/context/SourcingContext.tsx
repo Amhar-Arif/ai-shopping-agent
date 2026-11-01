@@ -277,3 +277,295 @@ export function SourcingProvider({ children }: { children: React.ReactNode }) {
           let isComparison = false;
           if (m.thoughtProcess) {
             try {
+              const parsedProcess = typeof m.thoughtProcess === "string" ? JSON.parse(m.thoughtProcess) : m.thoughtProcess;
+              if (parsedProcess && (parsedProcess as Record<string, unknown>).steps) {
+                thinkingSteps = (parsedProcess as { steps: typeof thinkingSteps }).steps;
+                followUpSamples = (parsedProcess as { followUpQuestions?: string[] }).followUpQuestions || [];
+                groundingSources = (parsedProcess as { groundingSources?: typeof groundingSources }).groundingSources || [];
+                checkoutFormProduct = (parsedProcess as { checkoutFormProduct?: InlineProduct }).checkoutFormProduct;
+                checkoutLinks = (parsedProcess as { checkoutLinks?: CheckoutLink[] }).checkoutLinks;
+                orderFlowProduct = (parsedProcess as { orderFlowProduct?: InlineProduct }).orderFlowProduct;
+                orderFlowStockStatus = (parsedProcess as { orderFlowStockStatus?: "in_stock" | "out_of_stock" | "limited" }).orderFlowStockStatus;
+                orderFlowStockQty = (parsedProcess as { orderFlowStockQty?: number }).orderFlowStockQty;
+                orderFlowStep = (parsedProcess as { orderFlowStep?: OrderFlowStepData }).orderFlowStep;
+                isComparison = !!parsedProcess.isComparison;
+              } else if (Array.isArray(parsedProcess)) {
+                thinkingSteps = parsedProcess;
+              }
+            } catch (e) {
+              console.error("Error parsing thought process data:", e);
+            }
+          }
+          return {
+            id: m.id,
+            sender: m.role === "user" ? "user" : "ai",
+            text: m.content,
+            timestamp: new Date(m.createdAt),
+            thinkingSteps: thinkingSteps.length > 0 ? thinkingSteps : undefined,
+            inlineProductsHeader: inlineProducts.length > 0 
+              ? (isComparison ? "Compared Products" : "Matched Sourcing Products") 
+              : undefined,
+            inlineProducts: inlineProducts.length > 0 ? inlineProducts : undefined,
+            productGroups: productGroups.length > 0 ? productGroups : undefined,
+            showViewProductsButton: inlineProducts.length > 0,
+            groundingSources: groundingSources.length > 0 ? groundingSources : undefined,
+            checkoutFormProduct,
+            checkoutLinks,
+            orderFlowProduct,
+            orderFlowStockStatus,
+            orderFlowStockQty,
+            orderFlowStep,
+            followUpText: followUpSamples.length > 0 
+              ? "Based on this session, you can continue with:" 
+              : inlineProducts.length > 0 
+                ? "Based on these options, you can continue with:" 
+                : undefined,
+            followUpSamples: followUpSamples.length > 0 
+              ? followUpSamples 
+              : inlineProducts.length > 0 
+                ? [
+                    "Filter by lower MOQ (e.g., < 10 pieces)",
+                    "Find specific styles like moon chairs or heavy-duty options",
+                    "Request customized logo printing for these models"
+                  ] 
+                : undefined
+          };
+        });
+
+        setMessages(mappedMessages);
+        setActiveQueryText(sessionData.title);
+        setIsChatting(true);
+        
+        setActiveSessionOwnerId(sessionData.userId);
+        window.history.replaceState(null, "", `/c/${id}`);
+
+        setHistory(prev => {
+          const exists = prev.some((h) => h.id === id);
+          if (exists) {
+            return prev.map((h) => (h.id === id ? { ...h, messages: mappedMessages } : h));
+          } else {
+            return [
+              {
+                id: sessionData.id,
+                query: sessionData.title,
+                date: new Date(sessionData.createdAt).toLocaleDateString([], { month: "short", day: "2-digit", year: "numeric" }),
+                queryType: "product",
+                messages: mappedMessages
+              },
+              ...prev
+            ];
+          }
+        });
+      } else {
+        console.warn(`Session ${id} not found on server, redirecting to root.`);
+        router.push("/");
+      }
+    } catch (err) {
+      console.error("Failed to load session details:", err);
+    }
+  }, [history, router, activeUserId]);
+
+  const handleResetLocal = useCallback(() => {
+    setIsChatting(false);
+    setMessages([]);
+    setActiveHistoryId(undefined);
+    setActiveQueryText("");
+    setIsGenerating(false);
+    setSelectedProducts([]);
+    setCartItems([]);
+    setIsViewingCart(false);
+    setActiveSessionOwnerId(null);
+  }, []);
+
+  // Synchronize state when browser Back/Forward navigation occurs
+  useEffect(() => {
+    const handlePopState = () => {
+      const path = window.location.pathname;
+      if (path.startsWith("/c/")) {
+        const id = path.split("/c/")[1];
+        if (id) {
+          setActiveHistoryId(id);
+          setIsChatting(true);
+          fetchSessionAndHydrate(id);
+        }
+      } else {
+        handleResetLocal();
+      }
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [fetchSessionAndHydrate, handleResetLocal]);
+
+  const handleReset = () => {
+    setIsMobileSidebarOpen(false);
+    setSelectedProducts([]);
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    // Update path without unmounting the dashboard component tree
+    window.history.pushState(null, "", "/");
+    handleResetLocal();
+  };
+
+  const handleSelectHistory = (id: string) => {
+    setIsMobileSidebarOpen(false);
+    setSelectedProducts([]);
+    // Update path without unmounting the dashboard component tree
+    window.history.pushState(null, "", `/`);
+    setActiveHistoryId(id);
+    fetchSessionAndHydrate(id);
+  };
+
+  const handleDeleteHistory = async (id: string) => {
+    try {
+      const res = await fetch(`/api/session?id=${id}&userId=${activeUserId}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setHistory((prev) => prev.filter((item) => item.id !== id));
+        if (id === activeHistoryId) {
+          handleReset();
+        }
+      } else {
+        console.error("Failed to delete chat session:", await res.text());
+      }
+    } catch (err) {
+      console.error("Error deleting chat session:", err);
+    }
+  };
+
+  const handleStopGeneration = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsGenerating(false);
+  };
+
+  const handleSendMessage = async (text: string, editMessageId?: string) => {
+    if (!user) {
+      const userMessageCount = messages.filter(m => m.sender === "user").length;
+      if (userMessageCount >= 9) {
+        openAuthModal("message_limit");
+        return;
+      }
+    }
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    let aiMessageId = "";
+
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
+    const userMessageId = `msg-${Date.now()}`;
+    const timestamp = new Date();
+
+    let userMessageIdToUpdate = userMessageId;
+    const isEdit = !!editMessageId;
+    let historyMessages: Message[] = [];
+
+    if (isEdit) {
+      const targetIndex = messages.findIndex(m => m.id === editMessageId);
+      if (targetIndex !== -1) {
+        const targetUserMsg = messages[targetIndex];
+        const updatedUserMsg: Message = {
+          ...targetUserMsg,
+          text: text,
+          status: "sending" as const,
+        };
+        userMessageIdToUpdate = editMessageId;
+        const truncated = messages.slice(0, targetIndex);
+        historyMessages = [...truncated, updatedUserMsg];
+        setMessages(historyMessages);
+      }
+    } else {
+      const newUserMessage: Message = {
+        id: userMessageId,
+        sender: "user",
+        text: text,
+        timestamp,
+        status: "sending",
+        inlineProducts: selectedProducts.length > 0 ? [...selectedProducts] : undefined
+      };
+      historyMessages = [...messages, newUserMessage];
+      setMessages(historyMessages);
+    }
+
+    const selectedProductIds = selectedProducts.map(p => p.id);
+    const isComparisonQuery = selectedProductIds.length > 0;
+    setSelectedProducts([]);
+    setIsChatting(true);
+    setIsGenerating(true);
+    setActiveQueryText(text);
+
+    try {
+      let currentSessionId: string = activeHistoryId || "";
+      if (!currentSessionId) {
+        const sessionRes = await fetch("/api/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: text || "New Sourcing Task", userId: activeUserId })
+        });
+        if (sessionRes.ok) {
+          const newSession = await sessionRes.json();
+          currentSessionId = newSession.id;
+          setActiveHistoryId(currentSessionId);
+          window.history.pushState(null, "", `/c/${currentSessionId}`);
+          
+          const newHistoryItem: HistoryItem = {
+            id: currentSessionId,
+            query: text || "New Sourcing Task",
+            date: new Date().toLocaleDateString([], { month: "short", day: "2-digit", year: "numeric" }),
+            queryType: "product",
+            messages: []
+          };
+          setHistory(prev => [newHistoryItem, ...prev]);
+        } else {
+          currentSessionId = `session-${Date.now()}`;
+          setActiveHistoryId(currentSessionId);
+        }
+      }
+
+      aiMessageId = `ai-msg-${Date.now()}`;
+      const newAiMessage: Message = {
+        id: aiMessageId,
+        sender: "ai",
+        text: "",
+        timestamp: new Date(),
+        thinkingSteps: [],
+        activeToolCall: null,
+        activeToolCalls: [],
+      };
+
+      setMessages(prev => {
+        const updated = prev.map(m => m.id === userMessageIdToUpdate ? { ...m, status: "sent" as const } : m);
+        return [...updated, newAiMessage];
+      });
+
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: currentSessionId,
+          message: text,
+          userId: activeUserId,
+          country,
+          currency,
+          selectedProductIds,
+          editMessageId: isEdit ? editMessageId : undefined
+        }),
+        signal: abortController.signal
+      });
+
+      if (!res.ok) {
+        throw new Error("Failed to post message to chat api");
+      }
+
+      const reader = res.body?.getReader();
