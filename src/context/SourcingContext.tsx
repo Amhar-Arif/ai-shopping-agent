@@ -1140,3 +1140,130 @@ export function SourcingProvider({ children }: { children: React.ReactNode }) {
         }
       } catch {
         currentSessionId = `session-${Date.now()}`;
+        setActiveHistoryId(currentSessionId);
+      }
+    }
+
+    // --- Merge all products into cart silently ---
+    const updatedCart = [...cartItems];
+    for (const prod of products) {
+      const existingIdx = updatedCart.findIndex(item => String(item.id) === String(prod.id));
+      if (existingIdx > -1) {
+        updatedCart[existingIdx] = { ...updatedCart[existingIdx], quantity: updatedCart[existingIdx].quantity + 1 };
+      } else {
+        updatedCart.push({
+          id: String(prod.id),
+          name: prod.title || prod.name || "Kapruka Product",
+          price: prod.price || 0,
+          quantity: 1,
+          imageUrl: prod.imageUrl || prod.image,
+          inStock: prod.inStock !== false,
+        });
+      }
+    }
+    setCartItems(updatedCart);
+    try {
+      await fetch("/api/session", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: activeUserId, sessionId: currentSessionId, cart: updatedCart }),
+      });
+    } catch (e) {
+      console.error("[handleOrderCart] Failed to persist cart:", e);
+    }
+
+    // --- Set selected products so route.ts gets their ids, then trigger checkout ---
+    setSelectedProducts(products);
+    
+    // Await briefly to ensure state updates, then trigger the checkout cart
+    handleSendMessage("checkout cart");
+  }, [activeHistoryId, activeUserId, cartItems, handleSendMessage, user, openAuthModal]);
+
+  // Resume pending order if user successfully authenticated
+  useEffect(() => {
+    if (user && !isSyncing) {
+      try {
+        const pending = localStorage.getItem("pending_order_products");
+        if (pending) {
+          const productsToOrder = JSON.parse(pending) as InlineProduct[];
+          localStorage.removeItem("pending_order_products");
+          if (productsToOrder && productsToOrder.length > 0) {
+            // Slight delay ensures session state and UI have finished hydrating before triggering checkout
+            setTimeout(() => {
+              handleOrderCart(productsToOrder);
+            }, 500);
+          }
+        }
+      } catch (e) {
+        console.error("Failed to resume pending order", e);
+        localStorage.removeItem("pending_order_products");
+      }
+    }
+  }, [user, isSyncing, handleOrderCart]);
+
+  return (
+    <SourcingContext.Provider
+      value={{
+        isSidebarCollapsed,
+        setIsSidebarCollapsed,
+        isMobileSidebarOpen,
+        setIsMobileSidebarOpen,
+        isChatting,
+        setIsChatting,
+        activeHistoryId,
+        setActiveHistoryId,
+        activeQueryText,
+        setActiveQueryText,
+        isGenerating,
+        setIsGenerating,
+        messages,
+        setMessages,
+        history,
+        setHistory,
+        activeUserId,
+        isSharedReadOnly,
+        fetchHistory,
+        fetchSessionAndHydrate,
+        handleResetLocal,
+        handleReset,
+        handleSelectHistory,
+        handleDeleteHistory,
+        handleStopGeneration,
+        handleSendMessage,
+        handleBuyProduct,
+        handleOrderCart,
+        handleSuggestionClick,
+        handleDirectSend,
+        country,
+        setCountry,
+        currency,
+        setCurrency,
+        selectedProducts,
+        setSelectedProducts,
+
+        cartItems,
+        setCartItems,
+        isViewingCart,
+        setIsViewingCart,
+        handleUpdateCart,
+        handleAddToCart,
+        cartToast,
+        clearCartToast,
+        userAddresses,
+        setUserAddresses,
+        isAgeVerificationRequired,
+        setIsAgeVerificationRequired,
+      }}
+    >
+      {children}
+    </SourcingContext.Provider>
+  );
+}
+
+export function useSourcing() {
+  const context = useContext(SourcingContext);
+  if (context === undefined) {
+    throw new Error("useSourcing must be used within a SourcingProvider");
+  }
+  return context;
+}
