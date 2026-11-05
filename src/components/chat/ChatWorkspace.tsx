@@ -136,3 +136,140 @@ export default function ChatWorkspace({
         >
           <ChevronLeft size={13} />
           Back  
+        </button>
+      </div>
+
+      {/* Floating control buttons */}
+      <div className={`absolute right-6 z-20 select-none flex items-center gap-3 ${isSharedReadOnly ? 'top-14' : 'top-4'}`}>
+        {/* Floating cart button */}
+        <button
+          onClick={() => setIsCartModalOpen(true)}
+          className="relative flex items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-lg border bg-white/85 backdrop-blur-md border-slate-300 text-slate-700 hover:text-slate-950 hover:border-slate-400 transition-all duration-200 cursor-pointer shadow-xs outline-none"
+        >
+          <ShoppingCart size={13} />
+          <span>Cart</span>
+          {cartItems.length > 0 && (
+            <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#402970] text-white flex items-center justify-center text-[9px] font-extrabold shadow-sm animate-pulse">
+              {cartItems.reduce((acc, i) => acc + i.quantity, 0)}
+            </span>
+          )}
+        </button>
+
+        {/* Floating share button */}
+        {!isSharedReadOnly && (
+          <button
+            onClick={handleShareClick}
+            className="flex items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-lg border transition-all duration-200 cursor-pointer shadow-xs outline-none bg-white/85 backdrop-blur-md border-slate-300 text-slate-700 hover:text-slate-950 hover:border-slate-400"
+          >
+            <Share2 size={13} />
+            Share
+          </button>
+        )}
+      </div>
+
+      {/* ── 2. Body: split-screen chat ── */}
+      <div className="flex-1 min-h-0 relative flex flex-row">
+
+        {/* Left Chat Pane */}
+        <div className="flex-1 min-h-0 flex flex-col relative w-full">
+          {/* Messages */}
+          <ChatMessageTimeline
+            activeHistoryId={activeHistoryId}
+            messages={messages}
+            isGenerating={isGenerating}
+            activeQueryText={activeQueryText}
+            onSampleClick={handleSampleClick}
+            onDirectSend={(text) => handleSubmit(text)}
+            onViewMoreProducts={handleViewMoreProducts}
+            selectedProductIds={selectedProducts.map(p => p.id)}
+            onToggleSelectProduct={handleToggleSelectProduct}
+            onBuyProduct={onBuyProduct}
+            onEditMessage={(msgId, newText) => handleSendMessage(newText, msgId)}
+          />
+        </div>
+
+        {/* ── Gradient fade — messages dissolve upward into the off-white background ── */}
+        <div
+          className="pointer-events-none absolute bottom-0 left-0 right-0 h-28 z-10"
+          style={{ background: "linear-gradient(to bottom, rgba(251,251,254,0) 0%, rgba(251,251,254,1) 55%)" }}
+        />
+
+        {/* ── 3. Pinned input — floats above the gradient ── */}
+        <ChatInputArea
+          inputText={inputText}
+          setInputText={setInputText}
+          onSubmit={handleSubmit}
+          isGenerating={isGenerating}
+          onStopGeneration={onStopGeneration}
+          selectedProducts={selectedProducts}
+          onToggleSelectProduct={handleToggleSelectProduct}
+          isCheckoutActive={isCheckoutActive}
+          hasActiveCheckout={hasActiveCheckout}
+          chatHistory={messages.map((m) => ({
+            role: m.sender === "ai" ? "assistant" as const : "user" as const,
+            content: m.text,
+          }))}
+        />
+        {/* ── end pinned input ── */}
+
+      </div>
+      {/* ── end body ── */}
+
+      {/* ── Product Search Modal (floating portal) ── */}
+      <ProductCatalogModal
+        isOpen={showProductModal}
+        onClose={() => setShowProductModal(false)}
+        products={modalProducts}
+        searchQuery={modalSearchQuery}
+        onBuyProduct={onBuyProduct}
+        onToggleSelectProduct={handleToggleSelectProduct}
+        selectedProductIds={selectedProducts.map((p) => p.id)}
+      />
+
+      {/* ── Share Chat Modal ── */}
+      <ShareChatModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        url={typeof window !== "undefined" ? window.location.href : ""}
+        chatTitle={activeQueryText}
+      />
+
+      {/* Cart Modal overlay */}
+      <CartModal
+        isOpen={isCartModalOpen}
+        isGlobal={false}
+        onClose={() => setIsCartModalOpen(false)}
+      />
+
+      {/* ── Silent Add-to-Cart Toast ── */}
+      {cartToast && (
+        <div
+          className="fixed top-5 left-1/2 -translate-x-1/2 z-[200] flex items-center gap-2.5 px-4 py-2.5 bg-[#402970] text-white text-xs font-semibold rounded-2xl shadow-lg animate-slideInDown select-none"
+          role="status"
+          aria-live="polite"
+        >
+          <ShoppingCart size={13} className="shrink-0 opacity-80" />
+          <span>{cartToast}</span>
+          <button
+            onClick={clearCartToast}
+            className="ml-1 p-0.5 rounded-full hover:bg-white/20 transition-colors cursor-pointer"
+            aria-label="Dismiss"
+          >
+            <X size={11} />
+          </button>
+        </div>
+      )}
+
+      {/* ── Age Verification Modal ── */}
+      <AgeVerificationModal
+        isOpen={isAgeVerificationRequired}
+        onConfirm={() => setIsAgeVerificationRequired(false)}
+        onReject={() => {
+          setIsAgeVerificationRequired(false);
+          onBackToLanding();
+        }}
+      />
+
+    </div>
+  );
+}
