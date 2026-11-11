@@ -319,3 +319,83 @@ export default function ChatInputArea({
                     <button
                       onClick={() => handleBuyProduct(selectedProducts[0])}
                       className="px-3.5 py-1.5 bg-[#402970]/5 border border-[#402970]/10 hover:bg-[#402970]/10 text-[#402970] rounded-full text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95 select-none"
+                    >
+                      Order →
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => handleOrderCart(selectedProducts)}
+                      className="px-3.5 py-1.5 bg-[#402970]/5 border border-[#402970]/10 hover:bg-[#402970]/10 text-[#402970] rounded-full text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95 select-none"
+                    >
+                      Order →
+                    </button>
+                    <button
+                      onClick={handleCompareClick}
+                      className="px-3.5 py-1.5 bg-slate-50 border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-full text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95 select-none"
+                    >
+                      Compare →
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Input Row */}
+          <div className={`w-full flex items-center gap-2 ${
+            selectedProducts.length > 0 ? "px-1 py-0.5" : ""
+          } ${isSharedReadOnly ? "opacity-60 pointer-events-none" : ""}`}>
+            <button
+              disabled={true}
+              type="button"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-slate-300 transition-all cursor-not-allowed shrink-0 relative"
+              title="File attachment disabled"
+            >
+              <Paperclip size={16} />
+            </button>
+            <textarea
+              ref={textareaRef}
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onFocus={() => setIsFocused(true)}
+              onBlur={() => {
+                setIsFocused(false);
+                setTimeout(() => {
+                  setShowDropdown(false);
+                  setSelectedIndex(-1);
+                }, 150);
+              }}
+              placeholder={isSharedReadOnly ? "Read-only mode..." : "Ask follow-up..."}
+              disabled={isSharedReadOnly}
+              rows={1}
+              className="flex-1 resize-none border-none outline-none text-slate-700 placeholder-slate-400 bg-transparent text-sm py-1.5 leading-normal max-h-[120px] overflow-y-auto scrollbar-none"
+              style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
+            />
+
+            <button
+              onClick={isGenerating ? onStopGeneration : () => onSubmit()}
+              onMouseDown={(e) => e.preventDefault()}
+              disabled={isSharedReadOnly || (!isGenerating && !inputText.trim())}
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition-all shrink-0 ${
+                isGenerating
+                  ? "bg-slate-200 hover:bg-slate-300 text-slate-800 cursor-pointer"
+                  : inputText.trim()
+                    ? "bg-[#402970] hover:bg-[#33205a] text-white cursor-pointer shadow-sm"
+                    : "bg-slate-100 text-slate-300 cursor-not-allowed"
+              }`}
+            >
+              {isGenerating ? (
+                <Square size={10} fill="currentColor" strokeWidth={0} />
+              ) : (
+                <Send size={14} className="ml-[1px]" />
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
