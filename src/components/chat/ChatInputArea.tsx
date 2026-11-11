@@ -178,3 +178,144 @@ export default function ChatInputArea({
                     setSelectedIndex(-1);
                   }}
                   onMouseEnter={() => setSelectedIndex(index)}
+                  className={`w-full text-left px-3.5 py-2.5 text-sm rounded-lg transition-all duration-150 flex items-center justify-between group cursor-pointer ${
+                    selectedIndex === index
+                      ? "bg-[#402970]/5 text-[#402970] font-semibold"
+                      : "text-slate-650 hover:bg-slate-50 hover:text-slate-900"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Search 
+                      size={13} 
+                      className={`shrink-0 transition-colors ${
+                        selectedIndex === index ? "text-[#402970]" : "text-slate-400 group-hover:text-[#402970]/60"
+                      }`} 
+                    />
+                    <span className="truncate">
+                      {hasPrefix ? (
+                        <>
+                          <span className="text-slate-400 font-normal">{prefix}</span>
+                          <span className={`font-semibold ${selectedIndex === index ? "text-[#402970]" : "text-slate-850"}`}>
+                            {suffix}
+                          </span>
+                        </>
+                      ) : (
+                        <span className={`font-semibold ${selectedIndex === index ? "text-[#402970]" : "text-slate-700"}`}>
+                          {suggestion}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  {selectedIndex === index && (
+                    <span className="text-[10px] text-[#402970] font-bold bg-[#402970]/10 px-1.5 py-0.5 rounded-md flex items-center gap-0.5 shrink-0 animate-fadeIn select-none">
+                      Select
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        
+        {isCheckoutActive && !isGenerating && !isSharedReadOnly && (
+          <button
+            onClick={() => onSubmit("continue checkout")}
+            onMouseDown={(e) => e.preventDefault()}
+            className="absolute -top-11 right-1.5 bg-[#402970] text-white hover:bg-[#33205a] active:scale-95 transition-all duration-300 px-4 py-2 rounded-full text-xs font-bold shadow-[0_4px_12px_rgba(64,41,112,0.25)] hover:shadow-[0_6px_20px_rgba(64,41,112,0.35)] flex items-center gap-1.5 cursor-pointer z-30 animate-fadeInScale group/resume"
+          >
+            <span>Resume Checkout</span>
+            <ArrowRight size={13} className="transition-transform group-hover/resume:translate-x-0.5" />
+          </button>
+        )}
+
+        {!hasActiveCheckout && !isGenerating && !isSharedReadOnly && cartItems.length > 0 && selectedProducts.length === 0 && (
+          <button
+            onClick={() => onSubmit("checkout cart")}
+            onMouseDown={(e) => e.preventDefault()}
+            className="absolute -top-11 right-1.5 bg-[#402970] text-white hover:bg-[#33205a] active:scale-95 transition-all duration-300 px-4 py-2 rounded-full text-xs font-bold shadow-[0_4px_12px_rgba(64,41,112,0.25)] hover:shadow-[0_6px_20px_rgba(64,41,112,0.35)] flex items-center gap-1.5 cursor-pointer z-30 animate-fadeInScale group/resume"
+          >
+            <span>Checkout Cart ({cartItems.length})</span>
+            <ArrowRight size={13} className="transition-transform group-hover/resume:translate-x-0.5" />
+          </button>
+        )}
+
+        {/* Background glow for chat input */}
+        <div className={`absolute -inset-1 bg-gradient-to-r from-[#402970] to-purple-500 blur-lg transition-all duration-300 pointer-events-none rounded-[28px] ${
+          isFocused ? "opacity-40" : "opacity-20 group-hover:opacity-30"
+        }`} />
+
+        <div className={`w-full bg-white flex flex-col transition-all duration-300 border relative rounded-[24px] ${
+          selectedProducts.length > 0 
+            ? "p-3.5" 
+            : "py-1.5 pl-2 pr-1.5"
+        } ${
+          isFocused
+            ? "border-slate-200/80 shadow-[0_4px_20px_rgba(0,0,0,0.05)]"
+            : "border-slate-100 shadow-[0_2px_16px_rgba(0,0,0,0.03)]"
+        }`}>
+          {/* Selected products row */}
+          <div
+            className={`grid transition-[grid-template-rows,opacity,margin,padding] duration-300 ease-in-out w-full border-slate-100 ${
+              selectedProducts.length > 0
+                ? "grid-rows-[1fr] opacity-100 pb-2.5 mb-3 border-b"
+                : "grid-rows-[0fr] opacity-0 pb-0 mb-0 border-b-0"
+            }`}
+          >
+            <div className="overflow-hidden flex flex-col gap-2.5">
+              <div className="flex flex-row gap-3 overflow-x-auto pb-1 scrollbar-thin">
+                {selectedProducts.map((prod) => (
+                  <div
+                    key={prod.id}
+                    className="flex items-center gap-2 bg-slate-50 border border-slate-100/85 rounded-xl p-1.5 pr-3 relative group max-w-[200px] shrink-0"
+                  >
+                    {/* Absolute close button */}
+                    <button
+                      onClick={() => onToggleSelectProduct(prod)}
+                      className="absolute -top-1 -right-1 bg-white hover:bg-slate-50 text-slate-400 hover:text-slate-600 rounded-full p-0.5 shadow-sm border border-slate-200 cursor-pointer transition-colors z-10"
+                      title="Remove product"
+                    >
+                      <X size={10} />
+                    </button>
+
+                    {/* Thumbnail */}
+                    <div className="w-10 h-10 bg-white rounded-lg flex items-center justify-center overflow-hidden border border-slate-200 shrink-0">
+                      {prod.imageUrl ? (
+                        <img
+                          src={prod.imageUrl}
+                          alt={prod.name || prod.title || "Product"}
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            (e.target as HTMLImageElement).style.display = "none";
+                          }}
+                        />
+                      ) : (
+                        <span className="text-lg select-none">{prod.image || "🛍️"}</span>
+                      )}
+                    </div>
+
+                    {/* Title */}
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-[11px] font-semibold text-slate-700 leading-tight line-clamp-2 truncate-line-clamp break-words">
+                        {cleanProductTitle(prod.name || prod.title)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Action Suggestion Pills */}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => {
+                    handleAddToCart(selectedProducts);
+                    setSelectedProducts([]);
+                  }}
+                  className="px-3.5 py-1.5 bg-[#402970] text-white hover:bg-[#402970]/90 rounded-full text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95 select-none"
+                >
+                  Add to Cart →
+                </button>
+                {selectedProducts.length === 1 ? (
+                  <>
+                    <button
+                      onClick={() => handleBuyProduct(selectedProducts[0])}
+                      className="px-3.5 py-1.5 bg-[#402970]/5 border border-[#402970]/10 hover:bg-[#402970]/10 text-[#402970] rounded-full text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer shadow-sm active:scale-95 select-none"
