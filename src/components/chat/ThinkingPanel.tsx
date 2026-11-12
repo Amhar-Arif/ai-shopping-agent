@@ -159,3 +159,164 @@ export default function ThinkingPanel({
               <div className="w-4 h-4 rounded-full bg-[#402970] flex items-center justify-center shrink-0">
                 <Check size={10} className="text-white stroke-[3.5]" />
               </div>
+            )}
+            <span className="text-[13px] font-bold text-black">
+              Getting everything ready
+            </span>
+          </div>
+
+          {/* Timeline Connector and Content */}
+          <div className="border-l border-slate-100 ml-2 pl-6 space-y-4">
+
+            {/* Render each dynamic step from the LLM */}
+            {visibleSteps.map((step, idx) => {
+              const badge = getStepBadge(step.step);
+              const query = extractQueryFromContent(step.content, activeQueryText);
+              const isSearchStep = step.step === "searching_kapruka" && step.status === "completed";
+              const hasTerms = isSearchStep && step.terms && step.terms.length > 0;
+
+              return (
+                <div key={step._key || `${step.step}_${idx}`} className="space-y-2.5 animate-step-enter">
+                  <p className="text-black text-[13px] font-medium leading-relaxed pr-2">
+                    {step.content}
+                  </p>
+
+                  {/* Individual parallel search term capsules (Mark 1) */}
+                  {hasTerms ? (
+                    <div className="flex flex-col gap-1.5">
+                      {step.terms!.map((term) => {
+                        return (
+                          <div
+                            key={term}
+                            className="p-1.5 bg-slate-50 border border-slate-100/50 rounded-full flex items-center justify-between gap-3 max-w-2xl shadow-[0_1px_2px_rgba(0,0,0,0.01)]"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="bg-white border border-slate-200/60 rounded-full px-3 py-1 flex items-center gap-1.5 text-[11px] font-bold text-black shadow-xs shrink-0 select-none">
+                                <Box size={13} className="text-[#402970] shrink-0" />
+                                <span>Product search</span>
+                              </div>
+                              <div className="flex items-center gap-1 text-[11px] text-emerald-600 font-semibold select-none shrink-0">
+                                <Check size={11} className="stroke-[3]" />
+                                <span>Completed</span>
+                              </div>
+                            </div>
+
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : badge ? (
+                    /* Fallback: single tool capsule (non-parallel steps) */
+                    <div className="p-1.5 bg-slate-50 border border-slate-100/50 rounded-full flex items-center justify-between gap-4 max-w-2xl shadow-[0_1px_2px_rgba(0,0,0,0.01)] transition-all">
+                      <div className="flex items-center gap-2.5 text-xs font-bold text-black truncate min-w-0">
+                        <div className="bg-white border border-slate-200/60 rounded-full px-3 py-1 flex items-center gap-1.5 text-[11px] font-bold text-black shadow-xs shrink-0 select-none">
+                          <Box size={13} className="text-[#402970] shrink-0" />
+                          <span>{badge}</span>
+                        </div>
+                        {query && (
+                          <span className="text-[11px] text-black font-medium truncate max-w-[200px] sm:max-w-[350px]">
+                            {query}
+                          </span>
+                        )}
+                      </div>
+
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+
+            {/* Active running tool call(s) — handles both single and parallel */}
+            {isGenerating && (() => {
+              // Build a deduplicated list of active tool calls to display
+              const callsToShow: Array<{ name: string; args: unknown }> = [];
+              // Prefer the plural activeToolCalls if provided
+              if (activeToolCalls && activeToolCalls.length > 0) {
+                activeToolCalls.forEach(c => {
+                  if (!callsToShow.some(x => x.name === c.name && (x.args as Record<string, unknown>)?.query === (c.args as Record<string, unknown>)?.query)) {
+                    callsToShow.push(c);
+                  }
+                });
+              } else if (activeToolCall) {
+                callsToShow.push(activeToolCall);
+              }
+
+              // Only show calls not already represented in completed steps
+              const completedBadges = steps.map(s => getStepBadge(s.step)).filter(Boolean);
+              const filteredCalls = callsToShow.filter(c => !completedBadges.includes(getToolBadge(c.name)));
+
+              if (filteredCalls.length === 0) return null;
+
+              // Single call: existing style
+              if (filteredCalls.length === 1) {
+                const call = filteredCalls[0];
+                const badge = getToolBadge(call.name);
+                const toolQuery = getToolCallQuery(call.name, call.args);
+                return badge ? (
+                  <div className="space-y-2.5 animate-step-enter">
+                    <p className="text-black text-[13px] font-medium leading-relaxed pr-2">
+                      Running task {badge}...
+                    </p>
+                    <div className="p-1.5 bg-slate-50 border border-slate-100/50 rounded-full flex items-center justify-between gap-4 max-w-2xl shadow-[0_1px_2px_rgba(0,0,0,0.01)]">
+                      <div className="flex items-center gap-2.5 text-xs font-bold text-black truncate min-w-0">
+                        <div className="bg-white border border-slate-200/60 rounded-full px-3 py-1 flex items-center gap-1.5 text-[11px] font-bold text-black shadow-xs shrink-0 select-none">
+                          <Box size={13} className="text-[#402970] shrink-0" />
+                          <span>{badge}</span>
+                        </div>
+                        {toolQuery && (
+                          <span className="text-[11px] text-black font-medium truncate max-w-[200px] sm:max-w-[350px]">
+                            {toolQuery}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ) : null;
+              }
+
+              // Multiple parallel calls: show stacked capsule rows
+              return (
+                <div className="space-y-2.5 animate-step-enter">
+                  <p className="text-black text-[13px] font-medium leading-relaxed pr-2">
+                    Running <span className="font-bold text-[#402970]">{filteredCalls.length} parallel</span> product searches...
+                  </p>
+                  <div className="flex flex-col gap-1.5">
+                    {filteredCalls.map((call, idx) => {
+                      const badge = getToolBadge(call.name);
+                      return badge ? (
+                        <div
+                          key={`${call.name}_${idx}`}
+                          className="p-1.5 bg-slate-50 border border-slate-100/50 rounded-full flex items-center justify-between gap-4 max-w-2xl shadow-[0_1px_2px_rgba(0,0,0,0.01)] animate-fadeIn"
+                          style={{ animationDelay: `${idx * 60}ms` }}
+                        >
+                          <div className="bg-white border border-slate-200/60 rounded-full px-3 py-1 flex items-center gap-1.5 text-[11px] font-bold text-black shadow-xs shrink-0 select-none">
+                            <Box size={13} className="text-[#402970] shrink-0 animate-pulse" />
+                            <span>{badge}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[11px] text-[#402970] font-semibold select-none shrink-0 pr-3">
+                            <Loader2 size={11} className="animate-spin text-[#402970]" />
+                            <span>Searching...</span>
+                          </div>
+                        </div>
+                      ) : null;
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Shimmer Skeletons during active state */}
+            {isGenerating && (
+              <div className="space-y-2.5 pt-2 animate-pulse pr-4">
+                <div className="h-3.5 bg-slate-100/80 rounded-full w-[45%]" />
+                <div className="h-3.5 bg-slate-100/80 rounded-full w-[90%]" />
+                <div className="h-3.5 bg-slate-100/80 rounded-full w-[75%]" />
+              </div>
+            )}
+
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
