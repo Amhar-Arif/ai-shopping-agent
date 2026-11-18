@@ -236,3 +236,199 @@ function ModalListRow({
             <span className="text-[8px] font-bold text-white text-center px-1 leading-tight">
               Out of<br />Stock
             </span>
+          </div>
+        )}
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
+        <div className="space-y-1">
+          <div className="flex items-start justify-between gap-3">
+            <h5 className="text-sm font-bold text-slate-800 leading-snug line-clamp-2 flex-1">
+              {displayName}
+            </h5>
+            {/* Select toggle */}
+            <button
+              onClick={onToggle}
+              className={`shrink-0 p-1.5 rounded-lg border transition-all cursor-pointer ${
+                isSelected
+                  ? "bg-[#402970] text-white border-[#402970]"
+                  : "border-slate-200 text-slate-400 hover:border-[#402970]/40 hover:text-[#402970]"
+              }`}
+            >
+              <Check size={12} className="stroke-[3]" />
+            </button>
+          </div>
+
+          <div className="flex items-baseline gap-2">
+            <span className="text-base font-extrabold text-[#402970]">{displayPrice}</span>
+            {originalPriceDisplay && (
+              <span className="text-xs text-slate-400 line-through">{originalPriceDisplay}</span>
+            )}
+          </div>
+
+          {product.category && (
+            <div className="flex items-center gap-1 text-[11px] text-slate-400">
+              <Tag size={10} />
+              <span>{product.category}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between pt-2">
+          <div className="flex items-center gap-1.5">
+            {product.isSME && (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100">
+                🇱🇰 Local
+              </span>
+            )}
+            <span
+              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                !outOfStock
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-100"
+                  : "bg-red-50 text-red-600 border border-red-100"
+              }`}
+            >
+              {!outOfStock ? "In Stock" : "Out of Stock"}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Main ProductCatalogModal ───────────────────────────────────────────────────
+
+export default function ProductCatalogModal({
+  isOpen,
+  onClose,
+  products,
+  searchQuery = "Products",
+  onBuyProduct,
+  onToggleSelectProduct,
+  selectedProductIds = [],
+}: ProductCatalogModalProps) {
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const totalPages = Math.ceil(products.length / ITEMS_PER_PAGE);
+  const paginatedProducts = products.slice(
+    (currentPage - 1) * ITEMS_PER_PAGE,
+    currentPage * ITEMS_PER_PAGE
+  );
+
+  // Lock body scroll when modal is open
+  useEffect(() => {
+    if (isOpen) {
+      document.body.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "";
+      setCurrentPage(1); // reset page on close
+    }
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [isOpen]);
+
+  // Escape key to close
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    },
+    [onClose]
+  );
+
+  useEffect(() => {
+    if (isOpen) {
+      document.addEventListener("keydown", handleKeyDown);
+    }
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, handleKeyDown]);
+
+  if (!isOpen) return null;
+
+  // Pagination helpers
+  const getPageNumbers = () => {
+    if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
+    if (currentPage <= 4) return [1, 2, 3, 4, 5, "...", totalPages];
+    if (currentPage >= totalPages - 3) return [1, "...", totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+    return [1, "...", currentPage - 1, currentPage, currentPage + 1, "...", totalPages];
+  };
+
+  const startItem = (currentPage - 1) * ITEMS_PER_PAGE + 1;
+  const endItem = Math.min(currentPage * ITEMS_PER_PAGE, products.length);
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col items-end sm:items-center justify-end sm:justify-center animate-fadeIn">
+      {/* Backdrop */}
+      <div
+        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+        onClick={onClose}
+        aria-label="Close modal"
+      />
+
+      {/* Modal panel — bottom sheet on mobile, centered on desktop */}
+      <div className="relative w-full sm:max-w-5xl sm:mx-4 max-h-[92vh] sm:max-h-[88vh] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-slideUp sm:animate-fadeInScale">
+
+        {/* Mobile drag handle */}
+        <div className="sm:hidden flex justify-center pt-3 pb-1 shrink-0">
+          <div className="w-10 h-1 bg-slate-200 rounded-full" />
+        </div>
+
+        {/* ── Header ── */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 shrink-0 bg-white">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#402970]/8 flex items-center justify-center border border-[#402970]/15">
+              <Search size={16} className="text-[#402970]" />
+            </div>
+            <div>
+              <h3 className="font-extrabold text-slate-800 text-sm leading-tight">
+                Search Results
+              </h3>
+              <p className="text-[11px] text-slate-400 font-medium mt-0.5">
+                &ldquo;{searchQuery}&rdquo; &middot; {products.length} product{products.length !== 1 ? "s" : ""}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Grid / List toggle */}
+            <div className="flex items-center gap-0.5 bg-slate-100 rounded-xl p-0.5">
+              <button
+                onClick={() => setViewMode("grid")}
+                title="Grid view"
+                className={`p-2 rounded-lg transition-all cursor-pointer ${
+                  viewMode === "grid"
+                    ? "bg-white text-[#402970] shadow-sm"
+                    : "text-slate-400 hover:text-slate-600"
+                }`}
+              >
+                <LayoutGrid size={14} />
+              </button>
+              <button
+                onClick={() => setViewMode("list")}
+                title="List view"
+                className={`p-2 rounded-lg transition-all cursor-pointer ${
+                  viewMode === "list"
+                    ? "bg-white text-[#402970] shadow-sm"
+                    : "text-slate-400 hover:text-slate-600"
+                }`}
+              >
+                <List size={14} />
+              </button>
+            </div>
+
+            <div className="w-px h-5 bg-slate-200" />
+
+            {/* Close */}
+            <button
+              onClick={onClose}
+              className="p-2 hover:bg-slate-100 rounded-xl text-slate-400 hover:text-slate-700 transition-all cursor-pointer"
+              title="Close"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
