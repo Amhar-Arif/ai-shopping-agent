@@ -432,3 +432,98 @@ export default function ProductCatalogModal({
           </div>
         </div>
 
+        {/* ── Product grid/list area ── */}
+        <div className="flex-1 overflow-y-auto px-5 py-5 scrollbar-none">
+          {viewMode === "grid" ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+              {paginatedProducts.map((prod) => (
+                <ModalGridCard
+                  key={prod.id}
+                  product={prod}
+                  isSelected={selectedProductIds.includes(prod.id)}
+                  onToggle={() => onToggleSelectProduct?.(prod)}
+                  onBuy={() => onBuyProduct?.(prod)}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {paginatedProducts.map((prod) => (
+                <ModalListRow
+                  key={prod.id}
+                  product={prod}
+                  isSelected={selectedProductIds.includes(prod.id)}
+                  onToggle={() => onToggleSelectProduct?.(prod)}
+                  onBuy={() => onBuyProduct?.(prod)}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Empty state */}
+          {products.length === 0 && (
+            <div className="flex flex-col items-center justify-center h-48 text-slate-400">
+              <Search size={32} className="mb-3 opacity-40" />
+              <p className="text-sm font-semibold">No products found</p>
+            </div>
+          )}
+        </div>
+
+        {/* ── Pagination footer ── */}
+        {totalPages > 1 && (
+          <div className="px-5 py-3.5 border-t border-slate-100 flex items-center justify-between shrink-0 bg-white/95 backdrop-blur-sm">
+            {/* Count */}
+            <p className="text-[11px] text-slate-400 font-semibold hidden sm:block">
+              Showing {startItem}–{endItem} of {products.length} products
+            </p>
+            <p className="text-[11px] text-slate-400 font-semibold sm:hidden">
+              {startItem}–{endItem} / {products.length}
+            </p>
+
+            {/* Page buttons */}
+            <div className="flex items-center gap-1">
+              {/* Prev */}
+              <button
+                disabled={currentPage === 1}
+                onClick={() => setCurrentPage((p) => p - 1)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer"
+              >
+                <ChevronLeft size={15} />
+              </button>
+
+              {/* Page numbers */}
+              {getPageNumbers().map((page, idx) =>
+                page === "..." ? (
+                  <span key={`ellipsis-${idx}`} className="px-1 text-[11px] text-slate-400">
+                    &hellip;
+                  </span>
+                ) : (
+                  <button
+                    key={page}
+                    onClick={() => setCurrentPage(Number(page))}
+                    className={`w-7 h-7 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      currentPage === page
+                        ? "bg-[#402970] text-white shadow-sm"
+                        : "text-slate-500 hover:bg-slate-100"
+                    }`}
+                  >
+                    {page}
+                  </button>
+                )
+              )}
+
+              {/* Next */}
+              <button
+                disabled={currentPage === totalPages}
+                onClick={() => setCurrentPage((p) => p + 1)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 disabled:opacity-30 disabled:cursor-not-allowed transition-all cursor-pointer"
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
