@@ -953,3 +953,272 @@ export default function ChatTimeline({
                             onViewDetails={onViewMoreProducts}
                           />
                         )}
+
+                        {/* ── Pillar 1/3: Product Grid with mixed LLM text ── */}
+                        {(() => {
+                          const hasProducts = (msg.productGroups && msg.productGroups.length > 0) || (msg.inlineProducts && msg.inlineProducts.length > 0);
+                          if (!hasProducts) {
+                            return msg.text ? renderMessageTextBlock(msg.text, isLastAIResponse, true) : null;
+                          }
+
+                          const parsedSections = parseMessageText(msg.text);
+
+                          const unifiedGroups = msg.productGroups && msg.productGroups.length > 0
+                            ? msg.productGroups
+                            : (msg.inlineProducts && msg.inlineProducts.length > 0
+                                ? [{ title: msg.inlineProductsHeader || "Product search", products: msg.inlineProducts }]
+                                : []
+                              );
+
+                          const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+                          return (
+                            <div className="space-y-4 w-full">
+                              {parsedSections
+                                .filter((s) => {
+                                  if (s.type !== "general") return false;
+                                  const rawIdx = parsedSections.indexOf(s);
+                                  const firstTaggedIdx = parsedSections.findIndex(p => p.type === "intro" || p.type === "details");
+                                  return firstTaggedIdx !== -1 && rawIdx < firstTaggedIdx;
+                                })
+                                .map((s) => {
+                                  const rawIdx = parsedSections.indexOf(s);
+                                  const isLast = rawIdx === parsedSections.length - 1;
+                                  return (
+                                    <div key={s.key} className="animate-fadeIn">
+                                      {renderMessageTextBlock(s.text, isLastAIResponse, isLast)}
+                                    </div>
+                                  );
+                                })}
+
+                              {unifiedGroups.map((group, gIdx) => {
+                                const groupNorm = norm(group.title);
+                                const introSec = parsedSections.find(s => s.type === "intro" && s.groupTitle && norm(s.groupTitle) === groupNorm);
+                                const introIdx = introSec ? parsedSections.indexOf(introSec) : -1;
+                                const isIntroLast = introIdx === parsedSections.length - 1;
+
+                                const detailsSec = parsedSections.find(s => s.type === "details" && s.groupTitle && norm(s.groupTitle) === groupNorm);
+                                const detailsIdx = detailsSec ? parsedSections.indexOf(detailsSec) : -1;
+                                const isDetailsLast = detailsIdx === parsedSections.length - 1;
+
+                                return (
+                                  <div key={`mixed-group-${gIdx}`} className="space-y-4">
+                                    {introSec && introSec.text.trim() && (
+                                      <div key={introSec.key} className="animate-fadeIn">
+                                        {renderMessageTextBlock(introSec.text, isLastAIResponse, isIntroLast)}
+                                      </div>
+                                    )}
+
+                                    <ProductSection
+                                      title={group.title}
+                                      products={group.products}
+                                      msg={msg}
+                                      selectedProductIds={selectedProductIds}
+                                      onToggleSelectProduct={onToggleSelectProduct}
+                                      onBuyProduct={onBuyProduct}
+                                      renderClosableToolCard={renderClosableToolCard}
+                                    />
+
+                                    {detailsSec && detailsSec.text.trim() && (
+                                      <div key={detailsSec.key} className="animate-fadeIn">
+                                        {renderMessageTextBlock(detailsSec.text, isLastAIResponse, isDetailsLast)}
+                                      </div>
+                                    )}
+
+                                    {gIdx < unifiedGroups.length - 1 && (
+                                      <hr className="border-t border-slate-200/80 my-6" />
+                                    )}
+                                  </div>
+                                );
+                              })}
+
+                              {/* 3. Concluding general or unmapped sections */}
+                              {parsedSections
+                                .filter((s) => {
+                                  if (s.type === "general") {
+                                    const firstTaggedIdx = parsedSections.findIndex(p => p.type === "intro" || p.type === "details");
+                                    const rawIdx = parsedSections.indexOf(s);
+                                    return firstTaggedIdx === -1 || rawIdx > parsedSections.map(p => p.type === "intro" || p.type === "details").lastIndexOf(true);
+                                  }
+                                  const title = s.groupTitle;
+                                  if (!title) return true;
+                                  return !unifiedGroups.some(g => norm(g.title) === norm(title));
+                                })
+                                .map((s) => {
+                                  const rawIdx = parsedSections.indexOf(s);
+                                  const isLast = rawIdx === parsedSections.length - 1;
+                                  return (
+                                    <div key={s.key} className="animate-fadeIn">
+                                      {s.type !== "general" && s.groupTitle && (
+                                        <h5 className="text-[13px] font-extrabold text-slate-800 mt-3 mb-1.5 select-none">
+                                          {s.groupTitle} ({s.type})
+                                        </h5>
+                                      )}
+                                      {renderMessageTextBlock(s.text, isLastAIResponse, isLast)}
+                                    </div>
+                                  );
+                                })}
+                            </div>
+                          );
+                        })()}
+
+
+                        {/* ── Pillar 2: Delivery Card ── */}
+                        {msg.deliveryResult &&
+                          renderClosableToolCard(
+                            msg.id,
+                            "Delivery check",
+                            <Box size={16} className="text-[#402970] shrink-0" />,
+                            <DeliveryCard delivery={msg.deliveryResult} />
+                          )
+                        }
+
+                        {/* ── Pillar 2: Tracking Card ── */}
+                        {msg.trackingResult &&
+                          renderClosableToolCard(
+                            msg.id,
+                            "Order tracking",
+                            <Box size={16} className="text-[#402970] shrink-0" />,
+                            <TrackingCard tracking={msg.trackingResult} />
+                          )
+                        }
+
+
+
+                        {/* ── Pillar 5: Service Listing Card ── */}
+                        {msg.serviceListing &&
+                          renderClosableToolCard(
+                            msg.id,
+                            "Service listing",
+                            <Box size={16} className="text-[#402970] shrink-0" />,
+                            <ServiceListingCard listing={msg.serviceListing} onSampleClick={onSampleClick} />
+                          )
+                        }
+
+                        {/* ── Conversational Checkout Card ── */}
+                        {msg.checkoutFormProduct && (
+                          <div data-tool-card={msg.id}>
+                            <CheckoutCard product={msg.checkoutFormProduct} />
+                          </div>
+                        )}
+
+                        {/* ── Conversational Order Flow Step Bubble (NEW) ── */}
+                        {msg.orderFlowStep && (
+                          <div data-tool-card={msg.id}>
+                            <OrderStepBubble
+                              step={msg.orderFlowStep}
+                              onAction={(text) => {
+                                if (onDirectSend) {
+                                  onDirectSend(text);
+                                } else {
+                                  onSampleClick?.(text);
+                                }
+                              }}
+                              isActive={idx === lastOrderStepIdx}
+                            />
+                          </div>
+                        )}
+
+                        {/* ── Legacy Order Flow Card (backward compat) ── */}
+                        {!msg.orderFlowStep && msg.orderFlowProduct && (
+                          <div data-tool-card={msg.id}>
+                            <OrderFlowCard
+                              product={msg.orderFlowProduct}
+                              stockStatus={msg.orderFlowStockStatus}
+                              stockQty={msg.orderFlowStockQty}
+                            />
+                          </div>
+                        )}
+
+                        {/* ── Payment Checkout Links ── */}
+                        {msg.checkoutLinks && msg.checkoutLinks.length > 0 && (
+                          <div className="flex flex-col gap-2.5 max-w-sm w-full bg-[#402970]/5 border border-[#402970]/10 rounded-2xl p-4 shadow-sm select-none animate-fadeIn">
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="p-1.5 bg-[#402970]/10 text-[#402970] rounded-lg">
+                                <Box size={16} />
+                              </span>
+                              <div>
+                                <h4 className="text-xs font-bold text-slate-800">Secure Checkout Link</h4>
+                                <p className="text-[10px] text-slate-500 font-semibold mt-0.5">Expires in 60 minutes</p>
+                              </div>
+                            </div>
+                            {msg.checkoutLinks.map((link) => (
+                              <div key={link.checkoutUrl} className="flex flex-col gap-2 mt-1">
+                                <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                                  <span className="truncate max-w-[200px]">{cleanProductTitle(link.productTitle)}</span>
+                                  <span className="text-[#402970] font-bold">Rs. {link.priceLKR.toLocaleString()}</span>
+                                </div>
+                                <a
+                                  href={link.checkoutUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="w-full py-2 bg-[#402970] hover:bg-[#301e54] text-white rounded-xl text-xs font-bold text-center flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-98"
+                                >
+                                  Pay Now Rs. {link.priceLKR.toLocaleString()} <ExternalLink size={12} />
+                                </a>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Follow-up suggestions */}
+                        {msg.followUpSamples && msg.followUpSamples.length > 0 && (
+                          <div className="space-y-3 pt-3.5 border-t border-slate-100/50">
+                            <p className="text-sm font-semibold text-slate-800">
+                              {msg.followUpText || "You can refine these results further. Here are some options:"}
+                            </p>
+                            <div className="space-y-2.5 pl-1 flex flex-col items-start">
+                              {msg.followUpSamples.map((sample, idx) => (
+                                <button
+                                  key={idx}
+                                  onClick={() => onSampleClick?.(sample)}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  className="flex items-center gap-1.5 text-slate-700 hover:text-slate-900 font-medium text-[13px] underline decoration-slate-300 hover:decoration-slate-500 cursor-pointer text-left py-0.5 transition-all"
+                                >
+                                  <span className="text-slate-400 font-semibold select-none">↙</span>
+                                  <span>{sample}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Reaction bar */}
+                    <div className="flex items-center gap-1.5 text-slate-400 select-none pt-1">
+                      <button className="p-1.5 hover:bg-slate-50 hover:text-[#402970] rounded-lg transition-colors cursor-pointer" title="Good response">
+                        <ThumbsUp size={14} className="text-slate-400 hover:text-[#402970] transition-colors" />
+                      </button>
+                      <button className="p-1.5 hover:bg-slate-50 hover:text-[#402970] rounded-lg transition-colors cursor-pointer" title="Bad response">
+                        <ThumbsDown size={14} className="text-slate-400 hover:text-[#402970] transition-colors" />
+                      </button>
+                      <button className="p-1.5 hover:bg-slate-50 hover:text-rose-600 rounded-lg transition-colors cursor-pointer" title="Report response">
+                        <Flag size={14} className="text-slate-400 hover:text-rose-600 transition-colors" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Timestamp (AI only) */}
+                {!isUser && (
+                  <div className="flex items-center gap-1.5 text-[10px] text-slate-400 justify-start">
+                    <span>{formatTime(msg.timestamp)}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+
+
+      </div>
+      <div 
+        className={`w-full shrink-0 transition-all duration-300 ${
+          selectedProductIds.length > 0 ? "h-56" : isCheckoutActive ? "h-32" : "h-24"
+        }`} 
+      />
+      <div ref={bottomRef} />
+    </div>
+  );
+}
