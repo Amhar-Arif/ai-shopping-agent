@@ -634,3 +634,322 @@ export default function ChatTimeline({
   // Local state to keep track of closed tool result cards per message ID
   const [closedMessages, setClosedMessages] = React.useState<Record<string, boolean>>({});
 
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState<string>("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleCopy = (msgId: string, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(msgId);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleStartEdit = (msgId: string, text: string) => {
+    setEditingMessageId(msgId);
+    setEditingText(text);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingMessageId(null);
+    setEditingText("");
+  };
+
+  const handleUpdateSubmit = (msgId: string) => {
+    if (!editingText.trim()) return;
+    onEditMessage?.(msgId, editingText.trim());
+    setEditingMessageId(null);
+    setEditingText("");
+  };
+
+  const handleEditKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>, msgId: string) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleUpdateSubmit(msgId);
+    } else if (e.key === "Escape") {
+      handleCancelEdit();
+    }
+  };
+
+  // Find index of the last active order flow step to compute isActive prop
+  const lastOrderStepIdx = messages.map(m => !!m.orderFlowStep).lastIndexOf(true);
+
+  const lastAiMessage = [...messages].reverse().find(m => m.sender === "ai");
+  const lastOrderFlowStep = [...messages].reverse().find(m => !!m.orderFlowStep)?.orderFlowStep;
+  const hasActiveCheckout = !!(lastOrderFlowStep && lastOrderFlowStep.phase !== "confirmed" && (lastOrderFlowStep.phase as string) !== "cancelled");
+  const isLatestMessageCheckout = !!(lastAiMessage && lastAiMessage.orderFlowStep);
+  const isCheckoutActive = hasActiveCheckout && !isLatestMessageCheckout;
+
+  // Helper to render closable B2B card wrappers
+  const renderClosableToolCard = (
+    msgId: string,
+    title: string,
+    icon: React.ReactNode,
+    content: React.ReactNode,
+    isClosable = true,
+    headerActions?: React.ReactNode,
+    badge?: React.ReactNode
+  ) => {
+    if (closedMessages[msgId]) return null;
+
+    return (
+      <div 
+        data-tool-card={msgId}
+        className="border border-slate-100 rounded-[20px] p-5 bg-white shadow-sm w-full mt-4 select-none animate-fadeIn"
+      >
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+          {/* Left side: Tool Icon & Name */}
+          <div className="flex items-center gap-2">
+            {icon}
+            <span className="text-[14px] font-bold text-slate-800">{title}</span>
+            {badge}
+          </div>
+          {/* Right side: Close button and actions */}
+          <div className="flex items-center gap-3">
+            {headerActions}
+            {isClosable && (
+              <button
+                onClick={() => setClosedMessages(prev => ({ ...prev, [msgId]: true }))}
+                className="p-1 hover:bg-slate-50 rounded-lg text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
+        </div>
+        {content}
+      </div>
+    );
+  };
+
+  useEffect(() => {
+    // 1. Session switch detection (hydration/history load)
+    if (activeHistoryId !== lastHistoryIdRef.current) {
+      lastHistoryIdRef.current = activeHistoryId;
+      prevLengthRef.current = messages.length;
+
+      // Mark all past messages as already scrolled/focused
+      messages.forEach(m => scrolledToolsRef.current.add(m.id));
+
+      // Scroll so the last user query is aligned to the top of the viewport (and AI response is below it)
+      setTimeout(() => {
+        const userMsgElements = containerRef.current?.querySelectorAll('[data-message-sender="user"]');
+        if (userMsgElements && userMsgElements.length > 0) {
+          const lastUserMsgElement = userMsgElements[userMsgElements.length - 1];
+          lastUserMsgElement.scrollIntoView({ behavior: "auto", block: "start" });
+        } else {
+          bottomRef.current?.scrollIntoView({ behavior: "auto" });
+        }
+      }, 80);
+      return;
+    }
+
+    const prevLength = prevLengthRef.current;
+    prevLengthRef.current = messages.length;
+
+    // Auto-scroll and center the viewport on any newly arrived tool response card (active chatting only)
+    const lastMsg = messages[messages.length - 1];
+    if (lastMsg && lastMsg.sender === "ai") {
+      const hasToolResponse = 
+        (lastMsg.inlineProducts && lastMsg.inlineProducts.length > 0) ||
+        lastMsg.deliveryResult ||
+        lastMsg.trackingResult ||
+        lastMsg.serviceListing ||
+        lastMsg.checkoutFormProduct ||
+        lastMsg.orderFlowStep;
+
+      if (hasToolResponse && !scrolledToolsRef.current.has(lastMsg.id)) {
+        scrolledToolsRef.current.add(lastMsg.id);
+        setTimeout(() => {
+          const element = containerRef.current?.querySelector(`[data-tool-card="${lastMsg.id}"]`);
+          if (element) {
+            element.scrollIntoView({ behavior: "smooth", block: "start" });
+          }
+        }, 150);
+        return;
+      }
+    }
+
+    if (messages.length > prevLength) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    } else if (isGenerating) {
+      const container = containerRef.current;
+      if (container) {
+        const threshold = 150;
+        if (container.scrollHeight - container.scrollTop - container.clientHeight <= threshold) {
+          bottomRef.current?.scrollIntoView({ behavior: "auto" });
+        }
+      }
+    }
+  }, [messages, isGenerating, activeHistoryId]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="flex-1 overflow-y-auto px-4 pt-16 space-y-6 flex flex-col items-center w-full"
+      style={{ scrollbarGutter: "stable" }}
+    >
+      <div className="w-full max-w-3xl space-y-6 flex flex-col">
+        {messages.map((msg, idx) => {
+          const isUser = msg.sender === "user";
+          const isLastAIResponse = !isUser && idx === messages.length - 1 && isGenerating;
+          return (
+            <div 
+              key={msg.id} 
+              data-message-sender={msg.sender}
+              className={`flex w-full ${isUser ? "justify-end" : "justify-start"} animate-fadeIn`}
+            >
+              <div className={`flex flex-col gap-1 max-w-[88%] ${isUser ? "w-full items-end" : "w-full items-start"}`}>
+
+                {/* User message */}
+                {isUser ? (
+                  <div className="flex flex-col items-end gap-2 max-w-full">
+                    {/* Selected products cards */}
+                    {msg.inlineProducts && msg.inlineProducts.length > 0 && (
+                      <div className="flex flex-wrap gap-3 justify-end select-none">
+                        {msg.inlineProducts.map((prod) => (
+                          <div
+                            key={prod.id}
+                            className="bg-white rounded-2xl overflow-hidden border border-slate-100 flex flex-col w-32 sm:w-36 shadow-xs hover:shadow-sm transition-all duration-200 animate-fadeIn"
+                          >
+                            <div className="relative aspect-square bg-slate-50 overflow-hidden shrink-0 border-b border-slate-100/60">
+                              {prod.imageUrl ? (
+                                <img
+                                  src={prod.imageUrl}
+                                  alt={prod.name || prod.title || "Product"}
+                                  className="w-full h-full object-cover"
+                                  onError={(e) => {
+                                    (e.target as HTMLImageElement).style.display = "none";
+                                  }}
+                                />
+                              ) : (
+                                <span className="text-xl select-none">{prod.image || "🛍️"}</span>
+                              )}
+                            </div>
+                            <div className="p-2.5 flex flex-col justify-center flex-1 min-w-0">
+                              <span className="text-xs font-bold text-slate-800 leading-snug line-clamp-2 break-all">
+                                {cleanProductTitle(prod.name || prod.title)}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Text bubble & Custom Inline Input Editor */}
+                    {editingMessageId === msg.id ? (
+                      /* Custom Inline Input Editor */
+                      <div className="w-full sm:min-w-[400px] flex flex-col gap-2 mt-1 animate-fadeIn">
+                        <div className="relative border border-[#402970]/30 focus-within:border-[#402970] focus-within:ring-2 focus-within:ring-[#402970]/10 rounded-xl bg-slate-50 overflow-hidden transition-all duration-200">
+                          <textarea
+                            value={editingText}
+                            onChange={(e) => setEditingText(e.target.value)}
+                            onKeyDown={(e) => handleEditKeyDown(e, msg.id)}
+                            className="w-full min-h-[60px] max-h-[160px] resize-none outline-none border-none bg-transparent text-slate-800 placeholder-slate-400 text-sm p-3 font-semibold leading-normal"
+                            autoFocus
+                          />
+                        </div>
+                        
+                        {/* Cancel & Update Action Buttons */}
+                        <div className="flex items-center justify-end gap-1.5 text-xs">
+                          <button
+                            onClick={handleCancelEdit}
+                            className="px-3 py-1 bg-white hover:bg-slate-50 text-slate-650 hover:text-slate-900 font-bold rounded-lg border border-slate-200 transition-all cursor-pointer shadow-xs active:scale-98 select-none"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            onClick={() => handleUpdateSubmit(msg.id)}
+                            disabled={!editingText.trim() || isGenerating}
+                            className={`px-3 py-1 font-bold rounded-lg transition-all flex items-center justify-center gap-1 cursor-pointer shadow-xs active:scale-98 select-none ${
+                              editingText.trim() && !isGenerating
+                                ? "bg-[#402970] text-white hover:bg-[#33205a]"
+                                : "bg-slate-100 text-slate-300 border border-slate-200 cursor-not-allowed"
+                            }`}
+                          >
+                            Update
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      /* Normal User Bubble with Hover Overlay actions */
+                      <div className="relative group max-w-full">
+                        {/* Text bubble */}
+                        <div className={`px-4 py-2.5 font-semibold shadow-xs text-sm ${
+                          msg.inlineProducts && msg.inlineProducts.length > 0
+                            ? "bg-[#402970]/5 border border-[#402970]/10 text-[#402970] rounded-2xl"
+                            : "bg-slate-100 text-slate-800 rounded-full border border-slate-200/20"
+                        }`}>
+                          {msg.text.startsWith("Delivery date confirmed:") ? "Delivery Date Confirmed" : msg.text.startsWith("New address confirmed:") ? "New delivery address added" : msg.text}
+                        </div>
+
+                        {/* Hover Actions (Copy / Edit) */}
+                        {!isGenerating && (
+                          <div className="absolute -bottom-5 right-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 flex items-center bg-white border border-slate-200/80 shadow-xs rounded-lg p-0.5 z-10 gap-0.5 select-none">
+                            <button
+                              onClick={() => handleCopy(msg.id, msg.text)}
+                              className="p-1 hover:bg-slate-50 rounded text-slate-500 hover:text-[#402970] transition-colors cursor-pointer"
+                              title="Copy message"
+                            >
+                              {copiedId === msg.id ? (
+                                <Check size={12} className="text-emerald-500 font-bold" />
+                              ) : (
+                                <Copy size={12} />
+                              )}
+                            </button>
+                            <button
+                              onClick={() => handleStartEdit(msg.id, msg.text)}
+                              className="p-1 hover:bg-slate-50 rounded text-slate-500 hover:text-[#402970] transition-colors cursor-pointer"
+                              title="Edit query"
+                            >
+                              <Pencil size={12} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  /* AI message */
+                  <div className="w-full text-slate-700 py-3 space-y-4">
+
+                    {/* Initial prompt */}
+                    {msg.isInitialPrompt ? (
+                      <div className="space-y-4">
+                        <div className="space-y-1">
+                          <h4 className="font-extrabold text-slate-800 text-base">How can I help you today?</h4>
+                          <p className="text-slate-500 font-medium text-sm">I can search Kapruka products, check delivery, estimate import costs, or book home services.</p>
+                        </div>
+                        <div className="space-y-2">
+                          <p className="font-extrabold text-slate-800 text-sm">Try one of these 👇</p>
+                          <div className="space-y-1.5 pl-1">
+                            {msg.samples?.map((sample, idx) => (
+                              <button
+                                key={idx}
+                                onClick={() => onSampleClick?.(sample)}
+                                onMouseDown={(e) => e.preventDefault()}
+                                className="flex items-center gap-1.5 text-sky-600 hover:text-sky-800 font-bold text-xs hover:underline cursor-pointer text-left py-0.5"
+                              >
+                                <span className="text-sm font-semibold">↙</span>
+                                <span>&ldquo;{sample}&rdquo;</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+
+                        {/* ── AI Thinking Panel ── */}
+                        {((msg.thinkingSteps && msg.thinkingSteps.length > 0) || (isLastAIResponse && (msg.activeToolCall || isGenerating))) && (
+                          <ThinkingPanel
+                            steps={msg.thinkingSteps || []}
+                            activeToolCall={msg.activeToolCall}
+                            activeToolCalls={msg.activeToolCalls}
+                            isGenerating={isLastAIResponse}
+                            hasText={!!msg.text}
+                            inlineProducts={msg.inlineProducts}
+                            productGroups={msg.productGroups}
+                            activeQueryText={activeQueryText}
+                            onViewDetails={onViewMoreProducts}
+                          />
+                        )}
