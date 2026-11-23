@@ -434,3 +434,99 @@ export default function CartModal({ isOpen, onClose, isGlobal }: CartModalProps)
                   key={item.id}
                   className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 group"
                 >
+                  <div className="flex items-center gap-4 min-w-0">
+                    {/* Thumbnail */}
+                    <div className="w-13 h-13 bg-slate-50 border border-slate-100 rounded-xl overflow-hidden shrink-0 flex items-center justify-center">
+                      {item.imageUrl ? (
+                        <img
+                          src={item.imageUrl}
+                          alt={item.name}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <Package size={18} className="text-slate-350" />
+                      )}
+                    </div>
+
+                    {/* Detail */}
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-bold text-slate-800 leading-snug truncate pr-6 max-w-[200px] sm:max-w-[320px]">
+                        {cleanProductTitle(item.name)}
+                      </h4>
+                      <p className="text-[10px] font-bold text-[#402970]/80 mt-1">
+                        Rs. {item.price.toLocaleString()} each
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Controls & Price summary */}
+                  <div className="flex items-center justify-between sm:justify-end gap-5 w-full sm:w-auto shrink-0 border-t sm:border-0 border-slate-100 pt-3.5 sm:pt-0">
+                    <div className="flex items-center border border-slate-200 rounded-lg bg-white p-0.5 shadow-xs">
+                      <button
+                        onClick={() => handleQtyChangeLocal(item.id, item.quantity, -1)}
+                        className="p-1 hover:bg-slate-50 rounded text-slate-500 hover:text-slate-800 transition-all cursor-pointer"
+                        title="Decrease quantity"
+                      >
+                        <Minus size={11} />
+                      </button>
+                      <span className="w-6.5 text-center text-xs font-bold text-slate-800">
+                        {item.quantity}
+                      </span>
+                      <button
+                        onClick={() => handleQtyChangeLocal(item.id, item.quantity, 1)}
+                        disabled={item.stockQty !== undefined && item.quantity >= item.stockQty}
+                        className="p-1 hover:bg-slate-50 rounded text-slate-500 hover:text-slate-800 transition-all cursor-pointer disabled:opacity-30"
+                        title="Increase quantity"
+                      >
+                        <Plus size={11} />
+                      </button>
+                    </div>
+
+                    {/* Total */}
+                    <div className="text-right min-w-[70px]">
+                      <p className="text-xs font-black text-[#402970]">
+                        Rs. {(item.price * item.quantity).toLocaleString()}
+                      </p>
+                    </div>
+
+                    {/* Delete */}
+                    <button
+                      onClick={() => handleRemoveLocal(item.id)}
+                      className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all cursor-pointer border-none bg-transparent"
+                      title="Delete item"
+                    >
+                      <Trash2 size={14.5} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* ── Summary & Action Footer ── */}
+        {hasItems && (
+          <div className="px-6 py-5 border-t border-slate-100 bg-slate-50/75 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 shrink-0 z-10 select-none">
+            <div>
+              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Subtotal Summary</p>
+              <h4 className="text-lg font-black text-[#402970] mt-0.5">
+                Rs.{" "}
+                {isGlobal
+                  ? calculateSubtotalGlobal().toLocaleString()
+                  : calculateSubtotalLocal().toLocaleString()}
+              </h4>
+            </div>
+
+            <button
+              onClick={isGlobal ? handleCheckoutGlobal : handleCheckoutLocal}
+              className="flex items-center justify-center gap-2.5 bg-[#402970] hover:bg-[#322055] text-white font-bold py-3 px-6 rounded-xl shadow-md shadow-purple-500/10 hover:shadow-lg active:scale-[0.98] transition-all cursor-pointer outline-none group text-xs shrink-0"
+            >
+              <span>Proceed to Checkout</span>
+              <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
