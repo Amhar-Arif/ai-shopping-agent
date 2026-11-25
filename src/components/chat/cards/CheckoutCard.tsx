@@ -265,3 +265,270 @@ export default function CheckoutCard({ product }: CheckoutCardProps) {
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  const handleCityChange = (val: string) => {
+    setCity(val);
+    if (val.trim().length >= 1) {
+      const searchVal = val.toLowerCase();
+      const filtered = KAPRUKA_CITIES.filter((c) =>
+        c.toLowerCase().includes(searchVal)
+      )
+      .slice(0, 10)
+      .map((name) => ({ name }));
+      setCitySuggestions(filtered);
+      setShowSuggestions(true);
+    } else {
+      setCitySuggestions([]);
+      setShowSuggestions(false);
+    }
+  };
+
+  const handleSelectSuggestion = (cityName: string) => {
+    setCity(cityName);
+    setShowSuggestions(false);
+  };
+
+  const handleConfirmCheckout = async () => {
+    if (!name.trim() || !phone.trim() || !address.trim() || !city.trim()) {
+      alert("Please fill in all checkout details before confirming.");
+      return;
+    }
+
+    if (!KAPRUKA_CITIES_SET.has(city)) {
+      alert("Please select a valid city from the suggestions dropdown.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const response = await fetch("/api/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: product.id,
+          quantity,
+          recipient: { name, phone, address, city },
+          sessionId: activeHistoryId,
+          userId: activeUserId,
+          productTitle: cleanProductTitle(product.name || product.title),
+          priceLKR: product.price,
+          imageUrl: product.imageUrl || product.image,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Checkout call failed");
+      }
+
+      const resData = await response.json();
+      if (resData.success && resData.checkoutLink) {
+        const newMsg = {
+          id: `checkout-link-${Date.now()}`,
+          sender: "ai" as const,
+          text: `Your checkout link has been generated successfully. Please click below to complete the payment.`,
+          timestamp: new Date(),
+          checkoutLinks: [resData.checkoutLink] as CheckoutLink[],
+        };
+
+        setMessages((prev) => [...prev, newMsg]);
+        window.open(resData.checkoutLink.checkoutUrl, "_blank");
+        setIsCompleted(true);
+      } else {
+        throw new Error("Invalid checkout result response");
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Checkout failed. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const priceLKR = product.price || 0;
+  const formattedPrice = priceLKR > 0 ? `Rs. ${priceLKR.toLocaleString()}` : "Price upon request";
+  const totalPrice = priceLKR * quantity;
+
+  return (
+    <div className="w-full max-w-xl bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden select-none animate-fadeInScale">
+      {/* Product Summary Header */}
+      <div className="p-4 bg-slate-50 border-b border-slate-100 flex items-center gap-3">
+        <div className="w-14 h-14 bg-white border border-slate-200 rounded-xl overflow-hidden shrink-0 flex items-center justify-center">
+          {product.imageUrl ? (
+            <img src={product.imageUrl} alt={product.name || product.title} className="w-full h-full object-cover" />
+          ) : (
+            <span className="text-2xl">🛍️</span>
+          )}
+        </div>
+        <div className="flex-1 min-w-0">
+          <h4 className="text-xs font-bold text-slate-800 truncate line-clamp-1">
+            {cleanProductTitle(product.name || product.title)}
+          </h4>
+          <p className="text-sm font-extrabold text-[#402970] mt-1">
+            {formattedPrice}
+          </p>
+        </div>
+        {!isCompleted && (
+          <div className="flex items-center gap-2 border border-slate-200 bg-white rounded-lg p-1">
+            <button
+              onClick={() => setQuantity(Math.max(1, quantity - 1))}
+              disabled={quantity <= 1}
+              className="p-1 hover:bg-slate-50 rounded text-slate-500 disabled:opacity-30 transition-colors"
+            >
+              <Minus size={12} />
+            </button>
+            <span className="text-xs font-bold w-4 text-center text-slate-700">{quantity}</span>
+            <button
+              onClick={() => setQuantity(quantity + 1)}
+              className="p-1 hover:bg-slate-50 rounded text-slate-500 transition-colors"
+            >
+              <Plus size={12} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {isCompleted ? (
+        <div className="p-6 flex flex-col items-center justify-center text-center gap-3 bg-white">
+          <div className="w-12 h-12 bg-green-50 border border-green-200 text-green-600 rounded-full flex items-center justify-center animate-bounce">
+            <CheckCircle size={24} />
+          </div>
+          <div>
+            <h5 className="text-xs font-bold text-slate-800">Checkout Link Generated!</h5>
+            <p className="text-[11px] text-slate-500 mt-1">
+              A secure 60-minute checkout link has been posted in the chat timeline. Please complete your payment there.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="p-4 flex flex-col gap-4 bg-white">
+          {/* Recipient Details Row */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
+                <User size={10} /> Recipient Name
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Recipient Name"
+                className="w-full text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg p-2 focus:border-[#402970] focus:ring-1 focus:ring-[#402970] outline-none bg-slate-50/50 transition-all"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold text-slate-700 flex items-center gap-1">
+                <Phone size={10} /> Phone Number
+              </label>
+              <input
+                type="text"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="0712345678"
+                className="w-full text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg p-2 focus:border-[#402970] focus:ring-1 focus:ring-[#402970] outline-none bg-slate-50/50 transition-all"
+              />
+            </div>
+          </div>
+
+          {/* Map Section */}
+          <div className="flex flex-col gap-1">
+            <label className="text-[10px] font-bold text-slate-700 flex items-center gap-1 mb-1">
+              <MapPin size={10} /> Select Delivery Location on Map
+            </label>
+            <div className="w-full border border-slate-200 rounded-xl overflow-hidden relative shadow-inner select-none bg-slate-100 h-[320px] sm:h-[400px] flex items-center justify-center">
+              {useGoogleMaps ? (
+                <div ref={mapRef} className="w-full h-full" />
+              ) : (
+                <div className="flex flex-col items-center gap-2 text-slate-400">
+                  <Loader2 size={24} className="animate-spin text-[#402970]" />
+                  <span className="text-xs font-semibold">Loading Google Maps...</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Delivery Details Inputs */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold text-slate-700">
+                Delivery Address
+              </label>
+              <input
+                type="text"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="123 Galle Road"
+                className="w-full text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg p-2 focus:border-[#402970] focus:ring-1 focus:ring-[#402970] outline-none bg-slate-50/50 transition-all"
+              />
+            </div>
+            <div className="flex flex-col gap-1 relative" ref={suggestionsRef}>
+              <label className="text-[10px] font-bold text-slate-700">
+                City
+              </label>
+              <input
+                type="text"
+                value={city}
+                onChange={(e) => handleCityChange(e.target.value)}
+                onBlur={() => {
+                  setTimeout(() => {
+                    setCity(prev => {
+                      if (prev && !KAPRUKA_CITIES_SET.has(prev)) return "";
+                      return prev;
+                    });
+                  }, 150);
+                }}
+                placeholder="Colombo 3"
+                className="w-full text-xs font-semibold text-slate-700 border border-slate-200 rounded-lg p-2 focus:border-[#402970] focus:ring-1 focus:ring-[#402970] outline-none bg-slate-50/50 transition-all"
+              />
+              {showSuggestions && citySuggestions.length > 0 && (
+                <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-100 rounded-lg shadow-lg z-30 p-1 flex flex-col gap-0.5 max-h-40 overflow-y-auto">
+                  {citySuggestions.map((sug) => (
+                    <button
+                      key={sug.name}
+                      onClick={() => handleSelectSuggestion(sug.name)}
+                      className="w-full text-left px-2.5 py-1.5 text-xs text-slate-700 font-semibold hover:bg-slate-50 rounded-md transition-colors cursor-pointer"
+                    >
+                      {sug.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Subtotal & Confirm Button */}
+          <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+            <div className="flex flex-col">
+              <span className="text-xs font-bold text-slate-600">
+                Total Price (LKR)
+              </span>
+              <span className="text-sm font-bold text-slate-800">
+                Rs. {totalPrice.toLocaleString()}
+              </span>
+            </div>
+
+            <button
+              onClick={handleConfirmCheckout}
+              disabled={isSubmitting}
+              className="px-5 py-2.5 bg-[#402970] hover:bg-[#301e54] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm active:scale-98 transition-all disabled:opacity-50 cursor-pointer"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 size={12} className="animate-spin" />
+                  Placing Order...
+                </>
+              ) : (
+                <>
+                  Confirm Checkout <ExternalLink size={12} />
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
