@@ -347,3 +347,416 @@ function DeliveryAskBubble({ step, onAction, isActive = true }: OrderStepBubbleP
         {hasAddrs ? (
           addrs.map((addr) => {
             const isSelected = selectedAddressId === addr.id;
+            const isInactiveState = !isActive && !isSelected && selectedAddressId !== null;
+
+            if (isInactiveState) return null; // Hide unselected options when inactive
+
+            return (
+              <div 
+                key={addr.id}
+                onClick={() => isActive && !submitted && handleSaved(addr.id)}
+                className={`relative p-2.5 sm:p-3 rounded-2xl flex flex-col gap-1.5 transition-all ${
+                  isActive && !submitted 
+                    ? "bg-slate-50/60 border border-slate-200/80 hover:border-[#402970] hover:bg-[#402970]/5 cursor-pointer active:scale-[0.98]" 
+                    : isSelected
+                      ? "bg-[#402970]/5 border border-[#402970]/20"
+                      : "bg-slate-50/60 border border-slate-100/80"
+                }`}
+              >
+                {/* Checkmark icon positioned absolutely at top right */}
+                {(!isActive || submitted) && isSelected && (
+                  <CheckCircle size={14} className="text-[#402970] absolute top-3.5 right-3.5" />
+                )}
+
+                <div className="grid grid-cols-2 gap-2 pr-6">
+                  <div className="flex items-center gap-2">
+                    <User size={13} className="text-[#402970] shrink-0" />
+                    <span className="text-[13px] font-bold text-slate-800 truncate">{addr.recipientName || (addr as any).name || "Customer"}</span>
+                    {addr.isDefault && (
+                      <span className="text-[9px] uppercase tracking-wider font-bold bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-md shrink-0">★ Default</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Phone size={13} className="text-slate-400 shrink-0" />
+                    <span className="text-[13px] font-bold text-slate-800 truncate">{addr.phone}</span>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2 pt-0.5 pr-6">
+                  <MapPin size={13} className="text-slate-400 shrink-0 mt-0.5" />
+                  <span className="text-[13px] font-bold text-slate-800 leading-relaxed truncate-line-clamp">
+                    {addr.addressLine || (addr as any).address}, {addr.city}
+                  </span>
+                </div>
+              </div>
+            );
+          })
+        ) : (
+          <div className="p-4 bg-slate-50/50 border border-dashed border-slate-200 rounded-2xl flex flex-col items-center justify-center text-center gap-2">
+            <MapPin size={22} className="text-slate-300" />
+            <p className="text-[11px] text-slate-500 font-medium max-w-xs leading-normal">
+              No saved address found on file. Pin your delivery location on the map to proceed.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Action Area */}
+      {submitted || !isActive ? (
+        <div className="w-full py-2.5 bg-[#402970]/10 text-[#402970] border border-[#402970]/15 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs select-none mt-1">
+          <CheckCircle size={13} className="text-[#402970]" />{" "}
+          {selectedAddressId === "new" ? "New Address Selected" : "Saved Address Confirmed"}
+        </div>
+      ) : (
+        <div className="flex justify-center mt-1">
+          <button
+            onClick={handleNew}
+            className="w-full py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all cursor-pointer"
+          >
+            <Navigation size={13} className="text-slate-500" />
+            {hasAddrs ? "＋ Use a new address" : "Pin delivery location"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── New Address Form Variant ───────────────────────────────────────────────
+function NewAddressFormBubble({ step, onAction, isActive = true }: OrderStepBubbleProps) {
+  // Form State
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [confirmedAddress, setConfirmedAddress] = useState("");
+  const [confirmedCity, setConfirmedCity] = useState("");
+  
+  const submittedRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
+
+  const [citySuggestions, setCitySuggestions] = useState<any[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
+
+  // Map state matching settings page:
+  const MAPS_API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
+  const [mapCenter, setMapCenter] = useState({ lat: 6.9271, lng: 79.8612 }); // Default Colombo
+  const [markerPos, setMarkerPos] = useState<{ lat: number; lng: number } | null>(null);
+  const [mapShown, setMapShown] = useState(false);
+  const mapRef = useRef<google.maps.Map | null>(null);
+  const [isGeocoding, setIsGeocoding] = useState(false);
+
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (suggestionsRef.current && !suggestionsRef.current.contains(event.target as Node)) {
+        setShowSuggestions(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  const handleCityChange = (val: string) => {
+    setConfirmedCity(val);
+    if (val.trim().length >= 1) {
+      const searchVal = val.toLowerCase();
+      const filtered = KAPRUKA_CITIES.filter((c) =>
+        c.toLowerCase().includes(searchVal)
+      )
+      .slice(0, 10)
+      .map((name) => ({ name }));
+      setCitySuggestions(filtered);
+      setShowSuggestions(true);
+    } else {
+      setCitySuggestions([]);
+      setShowSuggestions(false);
+    }
+  };
+
+  const handleSelectSuggestion = (cityName: string) => {
+    setConfirmedCity(cityName);
+    setShowSuggestions(false);
+  };
+
+  const handleSearch = async () => {
+    if (!searchQuery.trim()) return;
+    const google = (window as any).google;
+    if (!google || !google.maps || !google.maps.Geocoder) {
+      alert("Google Maps is still loading. Please try again in a moment.");
+      return;
+    }
+    setIsGeocoding(true);
+    try {
+      const geocoder = new google.maps.Geocoder();
+      const response = await geocoder.geocode({ address: searchQuery + ", Sri Lanka" });
+      if (response.results?.[0]) {
+        const result = response.results[0];
+        const loc = result.geometry.location;
+        const latLng = { lat: loc.lat(), lng: loc.lng() };
+        setMarkerPos(latLng);
+        setConfirmedAddress(result.formatted_address);
+        setMapShown(true);
+        if (mapRef.current) {
+          mapRef.current.panTo(latLng);
+          mapRef.current.setZoom(15);
+        } else {
+          setMapCenter(latLng);
+        }
+      }
+    } catch (err) {
+      console.error("Geocoding failed:", err);
+    } finally {
+      setIsGeocoding(false);
+    }
+  };
+
+  const handleReverseGeocode = useCallback(async (lat: number, lng: number) => {
+    const google = (window as any).google;
+    if (!google || !google.maps || !google.maps.Geocoder) return;
+    try {
+      const geocoder = new google.maps.Geocoder();
+      const response = await geocoder.geocode({ location: { lat, lng } });
+      if (response.results?.[0]) {
+        const result = response.results[0];
+        setConfirmedAddress(result.formatted_address);
+      }
+    } catch (err) {
+      console.error("Reverse geocoding failed:", err);
+    }
+  }, []);
+
+  const handleMapClick = useCallback((e: google.maps.MapMouseEvent) => {
+    if (!e.latLng) return;
+    const lat = e.latLng.lat();
+    const lng = e.latLng.lng();
+    setMarkerPos({ lat, lng });
+    handleReverseGeocode(lat, lng);
+  }, [handleReverseGeocode]);
+
+  const handleConfirmForm = () => {
+    if (submittedRef.current || !isActive) return;
+    if (!name.trim() || !phone.trim() || !confirmedAddress.trim() || !KAPRUKA_CITIES_SET.has(confirmedCity)) return;
+    
+    submittedRef.current = true;
+    setSubmitted(true);
+    
+    const finalAddr = confirmedAddress.trim();
+    const finalCity = confirmedCity.trim();
+    
+    // new address confirmed: Name|Phone|Address|City
+    onAction(`New address confirmed: ${name.trim()}|${phone.trim()}|${finalAddr}|${finalCity}`);
+  };
+
+  const canConfirm = name.trim().length > 0 && phone.trim().length === 9 && KAPRUKA_CITIES_SET.has(confirmedCity) && confirmedAddress.trim().length > 0;
+
+  return (
+    <div className="w-full bg-white border border-slate-100 rounded-[20px] shadow-xs p-4 sm:p-5 animate-fadeInScale select-none mt-4">
+      <div className="flex items-center gap-2 pb-3 border-b border-slate-100/60 mb-3.5">
+        <span className="p-1.5 bg-[#402970]/10 text-[#402970] rounded-xl shrink-0">
+          <MapPin size={16} />
+        </span>
+        <h4 className="text-sm font-bold text-slate-800">New Delivery Address</h4>
+      </div>
+
+      <div className="flex flex-col gap-4">
+        {/* Recipient Details */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1.5">
+            <label className="text-[10px] font-bold text-slate-700">Recipient Name</label>
+            <input
+              type="text"
+              placeholder="e.g. Recipient Name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={submitted || !isActive}
+              className="w-full px-3.5 py-2.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl focus:outline-none focus:border-[#402970] focus:ring-1 focus:ring-[#402970] transition-colors placeholder:text-slate-400 bg-slate-50/50"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-[10px] font-bold text-slate-700">Phone Number</label>
+            <div className="flex bg-slate-50/50 border border-slate-200 rounded-xl overflow-hidden focus-within:border-[#402970] focus-within:ring-1 focus-within:ring-[#402970] transition-colors">
+              <span className="flex items-center px-3 text-xs font-bold text-slate-500 bg-slate-100/50 border-r border-slate-200">
+                +94
+              </span>
+              <input
+                type="tel"
+                placeholder="71 234 5678"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 9))}
+                disabled={submitted || !isActive}
+                className="w-full px-3 py-2.5 text-xs font-semibold text-slate-700 outline-none placeholder:text-slate-400 bg-transparent"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* City Dropdown Selection */}
+        <div className="flex flex-col gap-1.5 relative" ref={suggestionsRef}>
+          <label className="text-[10px] font-bold text-slate-700">City</label>
+          <input
+            type="text"
+            value={confirmedCity}
+            onChange={e => handleCityChange(e.target.value)}
+            onBlur={() => {
+              setTimeout(() => {
+                setConfirmedCity(prev => {
+                  if (prev && !KAPRUKA_CITIES_SET.has(prev)) return "";
+                  return prev;
+                });
+              }, 150);
+            }}
+            disabled={submitted || !isActive}
+            placeholder="Select or search delivery city"
+            className="w-full px-3.5 py-2.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl focus:outline-none focus:border-[#402970] focus:ring-1 focus:ring-[#402970] transition-colors placeholder:text-slate-400 bg-slate-50/50"
+          />
+          {showSuggestions && citySuggestions.length > 0 && (
+            <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg z-50 p-1 flex flex-col gap-0.5 max-h-40 overflow-y-auto">
+              {citySuggestions.map((sug) => (
+                <button
+                  key={sug.name}
+                  type="button"
+                  onClick={() => handleSelectSuggestion(sug.name)}
+                  className="w-full text-left px-2.5 py-1.5 text-xs text-slate-700 font-semibold hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                >
+                  {sug.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Location Search & Map View (Compulsory Pin Selection) */}
+        <div className="flex flex-col gap-1.5 mt-1">
+          <label className="text-[10px] font-bold text-slate-700">Pin Location on Map</label>
+          <div className="flex gap-2 mb-2">
+            <input
+              type="text"
+              placeholder="Search area (e.g. Nugegoda Supermarket)"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+              disabled={submitted || !isActive}
+              className="flex-1 px-3.5 py-2.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl focus:outline-none focus:border-[#402970] focus:ring-1 focus:ring-[#402970] transition-colors placeholder:text-slate-400 bg-slate-50/50"
+            />
+            <button
+              onClick={handleSearch}
+              disabled={submitted || !isActive || !searchQuery.trim()}
+              className="px-4 py-2.5 bg-[#402970]/10 text-[#402970] rounded-xl text-xs font-bold hover:bg-[#402970]/20 transition-colors disabled:opacity-50"
+            >
+              {isGeocoding ? "Searching..." : "Search"}
+            </button>
+          </div>
+
+          <div className="w-full h-[350px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 relative shadow-inner">
+            <LoadScript googleMapsApiKey={MAPS_API_KEY}>
+              <GoogleMap
+                mapContainerStyle={{ width: "100%", height: "100%" }}
+                center={mapCenter}
+                zoom={mapShown ? 15 : 12}
+                onClick={handleMapClick}
+                onLoad={(map) => { mapRef.current = map; }}
+                options={{ disableDefaultUI: true, zoomControl: true }}
+              >
+                {markerPos && (
+                  <Marker position={markerPos} draggable onDragEnd={e => {
+                    if (!e.latLng) return;
+                    const lat = e.latLng.lat(); const lng = e.latLng.lng();
+                    setMarkerPos({ lat, lng }); handleReverseGeocode(lat, lng);
+                  }} />
+                )}
+              </GoogleMap>
+            </LoadScript>
+          </div>
+
+          {confirmedAddress && (
+            <div className="flex items-start gap-2.5 p-3.5 bg-[#402970]/5 border border-[#402970]/10 rounded-2xl mt-3 animate-fadeIn">
+              <MapPin size={14} className="text-[#402970] mt-0.5 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[9px] font-bold text-slate-500">Pinned Address</p>
+                <p className="text-[11px] text-slate-700 font-bold leading-relaxed mt-0.5">{confirmedAddress}</p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Action CTA */}
+        {submitted || !isActive ? (
+          <div className="w-full py-3 bg-[#402970]/10 text-[#402970] border border-[#402970]/15 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs select-none mt-2">
+            <CheckCircle size={13} className="text-[#402970]" /> Address Confirmed
+          </div>
+        ) : (
+          <button
+            onClick={handleConfirmForm}
+            disabled={!canConfirm}
+            className="w-full py-3 bg-[#402970] hover:bg-[#301e54] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all cursor-pointer mt-2 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <CheckCircle size={13} /> Confirm Delivery Address
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Map Open Variant ───────────────────────────────────────────────────────
+function MapOpenBubble({ step, onAction, isActive = true }: OrderStepBubbleProps) {
+  const [useGoogleMaps, setUseGoogleMaps] = useState(false);
+  const [mapsLoadFailed, setMapsLoadFailed] = useState(false);
+  const [confirmedAddress, setConfirmedAddress] = useState("");
+  const [confirmedCity, setConfirmedCity] = useState("");
+  const [manualAddress, setManualAddress] = useState("");
+  const [manualCity, setManualCity] = useState("");
+  const submittedRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
+  const mapRef = useRef<HTMLDivElement>(null);
+  const mapInstanceRef = useRef<any>(null);
+  const markerInstanceRef = useRef<any>(null);
+
+  const [citySuggestions, setCitySuggestions] = useState<any[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (suggestionsRef.current && !suggestionsRef.current.contains(event.target as Node)) {
+        setShowSuggestions(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  const handleCityChange = (val: string) => {
+    setManualCity(val);
+    if (val.trim().length >= 1) {
+      const searchVal = val.toLowerCase();
+      const filtered = KAPRUKA_CITIES.filter((c) =>
+        c.toLowerCase().includes(searchVal)
+      )
+      .slice(0, 10)
+      .map((name) => ({ name }));
+      setCitySuggestions(filtered);
+      setShowSuggestions(true);
+    } else {
+      setCitySuggestions([]);
+      setShowSuggestions(false);
+    }
+  };
+
+  const handleSelectSuggestion = (cityName: string) => {
+    setManualCity(cityName);
+    setShowSuggestions(false);
+  };
+
+  const geo = step.geocodedLocation;
+
+  const initMap = async () => {
+    if (typeof window === "undefined" || !(window as any).google || !mapRef.current || !geo) return;
+    if (mapInstanceRef.current) return;
+    const google = (window as any).google;
+    let center = { lat: geo.lat, lng: geo.lng };
+    let initialAddress = geo.formattedAddress;
+    let initialCity = "Colombo";
