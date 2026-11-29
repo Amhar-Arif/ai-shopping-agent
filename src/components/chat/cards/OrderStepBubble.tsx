@@ -760,3 +760,448 @@ function MapOpenBubble({ step, onAction, isActive = true }: OrderStepBubbleProps
     let center = { lat: geo.lat, lng: geo.lng };
     let initialAddress = geo.formattedAddress;
     let initialCity = "Colombo";
+
+    // Detect if we fell back to Colombo coordinates because server geocoding failed/is restricted
+    const isFallback = geo.lat === 6.9271 && geo.lng === 79.8612 && geo.label !== "Colombo" && geo.label !== "Colombo, Sri Lanka";
+
+    try {
+      let MapClass: any;
+      let GeocoderClass: any;
+      let MarkerClass: any;
+      let isAdvanced = false;
+
+      if (google.maps.importLibrary) {
+        const [mapsLib, geocodingLib, markerLib] = await Promise.all([
+          google.maps.importLibrary("maps"),
+          google.maps.importLibrary("geocoding"),
+          google.maps.importLibrary("marker"),
+        ]);
+        MapClass = mapsLib.Map;
+        GeocoderClass = geocodingLib.Geocoder;
+        if (markerLib.AdvancedMarkerElement) {
+          MarkerClass = markerLib.AdvancedMarkerElement;
+          isAdvanced = true;
+        } else {
+          MarkerClass = markerLib.Marker || google.maps.Marker;
+        }
+      } else {
+        MapClass = google.maps.Map;
+        GeocoderClass = google.maps.Geocoder;
+        MarkerClass = google.maps.Marker;
+        if (google.maps.marker && (google.maps.marker as any).AdvancedMarkerElement) {
+          MarkerClass = (google.maps.marker as any).AdvancedMarkerElement;
+          isAdvanced = true;
+        }
+      }
+
+      if (isFallback) {
+        // Run forward geocoding client-side using the browser context to bypass HTTP referrer restrictions
+        const geocoder = new google.maps.Geocoder();
+        try {
+          const results = await new Promise<any>((resolve, reject) => {
+            geocoder.geocode({ address: geo.formattedAddress + ", Sri Lanka" }, (res: any, status: any) => {
+              if (status === "OK" && res && res.length > 0) {
+                resolve(res);
+              } else {
+                reject(status);
+              }
+            });
+          });
+
+          const loc = results[0].geometry.location;
+          center = {
+            lat: typeof loc.lat === "function" ? loc.lat() : loc.lat,
+            lng: typeof loc.lng === "function" ? loc.lng() : loc.lng,
+          };
+          initialAddress = results[0].formatted_address;
+          const comps = results[0].address_components || [];
+          const cityComp = comps.find(
+            (c: any) =>
+              c.types.includes("locality") ||
+              c.types.includes("sublocality_level_1") ||
+              c.types.includes("administrative_area_level_3")
+          );
+          initialCity = cityComp?.long_name || "Colombo";
+        } catch (geocodeErr) {
+          console.error("Client-side forward geocoding failed, using default coordinates:", geocodeErr);
+        }
+      }
+
+      const map = new MapClass(mapRef.current, {
+        center,
+        zoom: 16,
+        mapId: "kapruka_order_map",
+        mapTypeControl: false,
+        streetViewControl: false,
+        fullscreenControl: false,
+      });
+      mapInstanceRef.current = map;
+
+      let marker: any;
+      if (isAdvanced) {
+        const el = document.createElement("div");
+        el.style.cssText =
+          "width:24px;height:24px;background:#402970;border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,0.35);cursor:grab";
+        marker = new MarkerClass({ position: center, map, content: el, gmpDraggable: isActive });
+      } else {
+        marker = new MarkerClass({
+          position: center,
+          map,
+          draggable: isActive,
+          icon: { url: "https://maps.google.com/mapfiles/ms/icons/purple-dot.png" },
+        });
+      }
+      markerInstanceRef.current = marker;
+
+      const geocoder = new GeocoderClass();
+      const updateAddr = (latLng: any) => {
+        if (!latLng) return;
+        const google = (window as any).google;
+        const latLngObj = (latLng instanceof google.maps.LatLng)
+          ? latLng
+          : new google.maps.LatLng(
+              typeof latLng.lat === "function" ? latLng.lat() : latLng.lat,
+              typeof latLng.lng === "function" ? latLng.lng() : latLng.lng
+            );
+
+        if (markerInstanceRef.current) {
+          if (isAdvanced) {
+            markerInstanceRef.current.position = latLngObj;
+          } else {
+            markerInstanceRef.current.setPosition(latLngObj);
+          }
+        }
+
+        geocoder.geocode({ location: latLngObj }, (results: any, status: any) => {
+          if (status === "OK" && results[0]) {
+            setConfirmedAddress(results[0].formatted_address);
+            const comps = results[0].address_components;
+            const cityComp = comps.find(
+              (c: any) =>
+                c.types.includes("locality") ||
+                c.types.includes("sublocality_level_1") ||
+                c.types.includes("administrative_area_level_3")
+            );
+            setConfirmedCity(cityComp?.long_name || "Colombo");
+          }
+        });
+      };
+
+      setConfirmedAddress(initialAddress);
+      setConfirmedCity(isFallback ? initialCity : (geo.label || "Colombo"));
+
+      if (isActive) {
+        map.addListener("click", (e: any) => updateAddr(e.latLng));
+        if (isAdvanced) {
+          marker.addListener("gmp-dragend", () => updateAddr(marker.position));
+          marker.addListener("dragend", (e: any) => updateAddr(e.latLng || marker.position));
+        } else {
+          marker.addListener("dragend", (e: any) => updateAddr(e.latLng));
+        }
+      }
+    } catch (err) {
+      console.error("Maps init error:", err);
+      setMapsLoadFailed(true);
+    }
+  };
+
+  useEffect(() => {
+    const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
+    if (!apiKey || !geo) {
+      setMapsLoadFailed(true);
+      return;
+    }
+
+    if ((window as any).google?.maps) {
+      setUseGoogleMaps(true);
+      setTimeout(initMap, 50);
+      return;
+    }
+
+    const scriptId = "google-maps-script";
+    let script = document.getElementById(scriptId) as HTMLScriptElement;
+    if (!script) {
+      script = document.createElement("script");
+      script.id = scriptId;
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places,marker&loading=async`;
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+    if ((script as any)._mapsLoaded) {
+      setUseGoogleMaps(true);
+      setTimeout(initMap, 50);
+      return;
+    }
+
+    const timeout = setTimeout(() => setMapsLoadFailed(true), 8000);
+
+    const onLoad = () => {
+      clearTimeout(timeout);
+      (script as any)._mapsLoaded = true;
+      setUseGoogleMaps(true);
+      setTimeout(initMap, 50);
+    };
+    const onError = () => {
+      clearTimeout(timeout);
+      setMapsLoadFailed(true);
+    };
+    script.addEventListener("load", onLoad);
+    script.addEventListener("error", onError);
+    return () => {
+      script.removeEventListener("load", onLoad);
+      script.removeEventListener("error", onError);
+      clearTimeout(timeout);
+    };
+  }, [geo?.lat, geo?.lng, geo?.label, geo?.formattedAddress]);
+
+  const handleConfirmLocation = () => {
+    if (submittedRef.current) return;
+    submittedRef.current = true;
+    setSubmitted(true);
+    if (mapsLoadFailed) {
+      const addr = manualAddress.trim() || geo?.formattedAddress || "Unknown address";
+      const city = manualCity.trim() || geo?.label || "Colombo";
+      onAction(`Confirm location: ${addr}, ${city}`);
+    } else {
+      const addr = confirmedAddress;
+      const city = confirmedCity || geo?.label || "Colombo";
+      onAction(`Confirm location: ${addr}, ${city}`);
+    }
+  };
+
+  const canConfirm = mapsLoadFailed ? (manualAddress.trim().length > 3 && KAPRUKA_CITIES_SET.has(manualCity)) : !!confirmedAddress;
+
+  return (
+    <div className="w-full bg-white border border-slate-100 rounded-[20px] shadow-xs p-5 sm:p-6 animate-fadeInScale select-none mt-4">
+      {/* Header */}
+      <div className="flex items-center gap-2 pb-4 border-b border-slate-100/60 mb-5">
+        <span className="p-2 bg-[#402970]/10 text-[#402970] rounded-xl shrink-0">
+          <MapPin size={16} />
+        </span>
+        <h4 className="text-sm font-bold text-slate-800">
+          {mapsLoadFailed ? "Enter Delivery Address" : "Pin Location"}
+        </h4>
+      </div>
+
+      <div className="flex flex-col gap-4">
+        {mapsLoadFailed ? (
+          /* Text input fallback */
+          <>
+            <p className="text-[11px] text-slate-500 font-medium">
+              We couldn't load Google Maps. Please type your delivery address details manually below:
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1 sm:col-span-2">
+                <label className="text-[10px] font-bold text-slate-700">Street / Landmark</label>
+                <input
+                  type="text"
+                  placeholder="e.g. 123 Galle Road, near Temple"
+                  value={manualAddress}
+                  onChange={(e) => setManualAddress(e.target.value)}
+                  disabled={submitted || !isActive}
+                  className="w-full px-3.5 py-2.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl focus:outline-none focus:border-[#402970] focus:ring-1 focus:ring-[#402970] transition-colors placeholder:text-slate-400 bg-slate-50/50"
+                />
+              </div>
+              <div className="flex flex-col gap-1 sm:col-span-2 relative" ref={suggestionsRef}>
+                <label className="text-[10px] font-bold text-slate-700">City</label>
+                <input
+                  type="text"
+                  placeholder="Select or search delivery city"
+                  value={manualCity}
+                  onChange={(e) => handleCityChange(e.target.value)}
+                  onBlur={() => {
+                    setTimeout(() => {
+                      setManualCity(prev => {
+                        if (prev && !KAPRUKA_CITIES_SET.has(prev)) return "";
+                        return prev;
+                      });
+                    }, 150);
+                  }}
+                  disabled={submitted || !isActive}
+                  className="w-full px-3.5 py-2.5 text-xs font-semibold text-slate-700 border border-slate-200 rounded-xl focus:outline-none focus:border-[#402970] focus:ring-1 focus:ring-[#402970] transition-colors placeholder:text-slate-400 bg-slate-50/50"
+                />
+                {showSuggestions && citySuggestions.length > 0 && (
+                  <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg z-50 p-1 flex flex-col gap-0.5 max-h-40 overflow-y-auto">
+                    {citySuggestions.map((sug) => (
+                      <button
+                        key={sug.name}
+                        type="button"
+                        onClick={() => handleSelectSuggestion(sug.name)}
+                        className="w-full text-left px-2.5 py-1.5 text-xs text-slate-700 font-semibold hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        {sug.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          /* Wide and tall Map view */
+          <>
+            <p className="text-[11px] text-slate-500 font-medium">
+              Drag the <strong className="text-[#402970]">purple pin</strong> to your exact door or tap anywhere on the map to locate.
+            </p>
+            <div className="w-full h-[400px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 relative shadow-inner">
+              {useGoogleMaps ? (
+                <div ref={mapRef} className="w-full h-full" />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-400">
+                  <Loader2 size={24} className="animate-spin text-[#402970]" />
+                  <span className="text-xs font-semibold">Loading map view...</span>
+                </div>
+              )}
+            </div>
+            {confirmedAddress && (
+              <div className="flex items-start gap-2.5 p-3.5 bg-[#402970]/5 border border-[#402970]/10 rounded-2xl">
+                <MapPin size={14} className="text-[#402970] mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[9px] font-bold text-slate-500">Selected Address</p>
+                  <p className="text-[11px] text-slate-700 font-bold leading-relaxed mt-0.5">{confirmedAddress}</p>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+      {submitted || !isActive ? (
+        <div className="w-full py-3 bg-[#402970]/10 text-[#402970] border border-[#402970]/15 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs select-none">
+          <CheckCircle size={13} className="text-[#402970]" /> Location Confirmed
+        </div>
+      ) : (
+        <button
+          onClick={handleConfirmLocation}
+          disabled={!canConfirm}
+          className="w-full py-3 bg-[#402970] hover:bg-[#301e54] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all cursor-pointer"
+        >
+          <CheckCircle size={13} /> Confirm this location
+        </button>
+      )}
+      </div>
+    </div>
+  );
+}
+
+// ── Payment Ask Variant ────────────────────────────────────────────────────
+function PaymentAskBubble({ step, onAction, isActive = true }: OrderStepBubbleProps) {
+  const submittedRef = useRef(false);
+  const [submitted, setSubmitted] = useState(false);
+  const cartSubtotal = step.cartItems && step.cartItems.length > 0
+    ? step.cartItems.reduce((sum, item) => sum + (item.price * item.quantity), 0)
+    : (step.product?.price || 0) * (step.confirmedQuantity || 1);
+  const deliveryFee = step.deliveryCheckResult?.flatRateLKR || 0;
+  const totalLKR = cartSubtotal + deliveryFee;
+
+  const addr = step.confirmedAddress || step.savedAddress;
+  const isCodDisabled = !!step.checkoutUrl;
+
+  const [selectedMethod, setSelectedMethod] = useState<'cod' | 'card' | null>(() => {
+    if (!isActive) {
+      return step.paymentMethod || null;
+    }
+    return null;
+  });
+
+  const handle = (method: "cod" | "card") => {
+    if (submittedRef.current || !isActive) return;
+    submittedRef.current = true;
+    setSelectedMethod(method);
+    setSubmitted(true);
+    onAction(method === "cod" ? "I'll pay cash on delivery" : "I want to pay by card online");
+  };
+
+  return (
+    <div className="w-full bg-white border border-slate-100 rounded-[20px] shadow-xs p-5 sm:p-6 animate-fadeInScale select-none mt-4">
+      {/* Header */}
+      <div className="flex items-center gap-2 pb-4 border-b border-slate-100/60 mb-5">
+        <span className="p-2 bg-[#402970]/10 text-[#402970] rounded-xl shrink-0">
+          <CreditCard size={16} />
+        </span>
+        <h4 className="text-sm font-bold text-slate-800">Order Review & Payment</h4>
+      </div>
+
+      <div className="flex flex-col gap-5">
+        {/* Ordered Items Review Section */}
+        <div className="bg-slate-50/60 border border-slate-100 rounded-2xl p-4 flex flex-col gap-4">
+          <h5 className="text-xs font-bold text-slate-700">Order Items</h5>
+          
+          {step.cartItems && step.cartItems.length > 0 ? (
+            <div className="flex flex-col gap-3.5">
+              {step.cartItems.map((item, idx) => (
+                <div key={item.id || item.name || idx} className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {item.imageUrl ? (
+                      <img
+                        src={item.imageUrl}
+                        alt=""
+                        className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                        <Package size={16} className="text-slate-400" />
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <h5 className="text-xs font-bold text-slate-800 truncate">{cleanProductTitle(item.name)}</h5>
+                      <p className="text-[10px] text-slate-400 font-semibold mt-0.5">
+                        Qty: {item.quantity} × Rs. {item.price.toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-extrabold text-[#402970] shrink-0">
+                    Rs. {(item.price * item.quantity).toLocaleString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : step.product ? (
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {step.product.imageUrl ? (
+                  <img
+                    src={step.product.imageUrl}
+                    alt=""
+                    className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                    <Package size={16} className="text-slate-400" />
+                  </div>
+                )}
+                <div className="flex-1 min-w-0">
+                  <h5 className="text-xs font-bold text-slate-800 truncate">{cleanProductTitle(step.product.name || step.product.title)}</h5>
+                  <p className="text-[10px] text-slate-400 font-semibold mt-0.5">
+                    Qty: {step.confirmedQuantity || 1} × Rs. {(step.product.price || 0).toLocaleString()}
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs font-extrabold text-[#402970] shrink-0">
+                Rs. {( (step.product?.price || 0) * (step.confirmedQuantity || 1) ).toLocaleString()}
+              </span>
+            </div>
+          ) : null}
+
+          {/* Subtotal Row */}
+          <div className="flex justify-between items-center pt-3 border-t border-slate-100/70 mt-1">
+            <span className="text-xs font-bold text-slate-700">Order Subtotal</span>
+            <span className="text-sm font-black text-[#402970]">Rs. {cartSubtotal.toLocaleString()}</span>
+          </div>
+
+          {/* Delivery Fee Row */}
+          {deliveryFee > 0 && (
+            <div className="flex justify-between items-center pt-2">
+              <span className="text-xs font-bold text-slate-700">Delivery Fee</span>
+              <span className="text-sm font-black text-[#402970]">Rs. {deliveryFee.toLocaleString()}</span>
+            </div>
+          )}
+          
+          {/* Total Row */}
+          <div className="flex justify-between items-center pt-3 border-t border-slate-100/70 mt-2">
+            <span className="text-sm font-bold text-slate-800">Total</span>
+            <span className="text-sm font-black text-[#402970]">Rs. {totalLKR.toLocaleString()}</span>
+          </div>
+        </div>
+
+        {/* Delivery Details Section */}
