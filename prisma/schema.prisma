@@ -30,3 +30,77 @@ model Order {
   user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   status          String      // completed, pending, cancelled
   totalLKR        Float
+  kaprukaRef      String?     // order_ref returned by kapruka_create_order MCP tool
+  deliveryDate    String?     // YYYY-MM-DD delivery date chosen by user
+  personalMessage String?     // optional gift_message passed to kapruka_create_order
+  items           OrderItem[]
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+}
+
+model OrderItem {
+  id          String   @id @default(uuid())
+  orderId     String
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String   // Kapruka product catalog ID
+  productName String
+  quantity    Int
+  priceLKR    Float
+  imageUrl    String?
+}
+
+model ChatSession {
+  id              String           @id @default(uuid())
+  title           String           @default("New Sourcing Task")
+  status          String           @default("active") // active, archived
+  userId          String?
+  user            User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  messages        ChatMessage[]
+  checkoutSession CheckoutSession?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+}
+
+/// Active checkout state for a chat session.
+/// Single source of truth — replaces walking thoughtProcess.orderFlowStep across messages.
+/// Created on checkout_start, updated on each phase transition, deleted on confirmed/cancelled.
+model CheckoutSession {
+  id               String      @id @default(uuid())
+  chatSessionId    String      @unique
+  chatSession      ChatSession @relation(fields: [chatSessionId], references: [id], onDelete: Cascade)
+
+  // Current checkout phase
+  // qty_ask | delivery_ask | new_address_form | delivery_date_ask | payment_ask | confirmed | cancelled
+  phase            String
+
+  // Cart items for this session (always live/current)
+  cartItems        Json        // CartItem[]
+
+  // Single-product checkout (non-cart flow)
+  product          Json?       // InlineProduct
+
+  // Accumulated data as user progresses
+  confirmedQty     Int?
+  confirmedAddress Json?       // { name, phone, address, city }
+  savedAddress     Json?       // user default address loaded at checkout start
+  geocodedLocation Json?       // { lat, lng, formattedAddress, label }
+  paymentMethod    String?     // "cod" | "card"
+  deliveryDate     String?     // YYYY-MM-DD — chosen by user in delivery_date_ask phase
+  personalMessage  String?     // optional gift message — passed to kapruka_create_order
+  deliveryFeeLKR   Float?      // flat rate delivery fee returned by kapruka_check_delivery
+
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+}
+
+model ChatMessage {
+  id             String      @id @default(uuid())
+  sessionId      String
+  session        ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role           String      // user, assistant
+  content        String
+  thoughtProcess Json?       // Native PostgreSQL JSON type
+  products       Json?       // Native PostgreSQL JSON type
+  createdAt      DateTime    @default(now())
+}
+
