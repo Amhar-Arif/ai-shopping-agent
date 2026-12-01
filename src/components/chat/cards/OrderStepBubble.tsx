@@ -1205,3 +1205,384 @@ function PaymentAskBubble({ step, onAction, isActive = true }: OrderStepBubblePr
         </div>
 
         {/* Delivery Details Section */}
+        {addr && (
+          <div className="bg-slate-50/60 border border-slate-100 rounded-2xl p-4 flex flex-col gap-3">
+            <h5 className="text-xs font-bold text-slate-700">Delivery Location</h5>
+            <div className="flex items-center gap-3 bg-white rounded-xl p-3 shadow-xs">
+              <div className="p-2.5 bg-[#402970]/10 text-[#402970] rounded-xl shrink-0">
+                <MapPin size={16} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <p className="text-xs font-bold text-slate-800">{addr.name || (addr as any).recipientName}</p>
+                  {addr.phone && (
+                    <div className="flex items-center gap-1 text-[10px] text-slate-700 bg-slate-50 border border-slate-100 px-2 py-0.5 rounded-md font-semibold">
+                      <Phone size={10} className="text-[#402970]" />
+                      <span>{addr.phone}</span>
+                    </div>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-600 font-medium leading-relaxed mt-1">
+                  {addr.address || (addr as any).addressLine}, {addr.city}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+
+        {/* Payment Methods Section - Hidden if checkoutUrl is present */}
+        {!step.checkoutUrl && (
+          <div className="flex flex-col gap-3">
+            <h5 className="text-xs font-bold text-slate-700">Choose Payment Method</h5>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div
+                onClick={() => !(isCodDisabled || submitted || !isActive) && handle("cod")}
+                className={`flex flex-col justify-between p-5 border-2 rounded-2xl text-left transition-all duration-200 select-none h-36 ${
+                  submitted || !isActive
+                    ? selectedMethod === "cod"
+                      ? "border-[#402970]/20 bg-[#402970]/10 opacity-100"
+                      : "border-slate-100 bg-white opacity-40"
+                    : isCodDisabled 
+                      ? "border-slate-100 bg-slate-50 opacity-50 cursor-not-allowed"
+                      : "border-slate-100 hover:border-[#402970] bg-white hover:bg-[#402970]/5 cursor-pointer active:scale-[0.98]"
+                }`}
+              >
+                <div className={`w-10 h-10 border rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                  (submitted || !isActive) && selectedMethod === "cod"
+                    ? "bg-[#402970]/20 border-[#402970]/20"
+                    : "bg-amber-50 border-amber-100"
+                }`}>
+                  <Truck size={20} className={
+                    (submitted || !isActive) && selectedMethod === "cod" ? "text-[#402970]" : "text-amber-600"
+                  } />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <p className="text-[13px] font-bold text-slate-800">Cash on Delivery</p>
+                    {(submitted || !isActive) && selectedMethod === "cod" && (
+                      <CheckCircle size={14} className="text-[#402970]" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500 font-medium mt-1 leading-normal">
+                    Pay in cash when our courier delivers the package
+                  </p>
+                  {isCodDisabled && (
+                    <p className="text-[10px] text-rose-500 font-bold mt-1.5">
+                      Not available for this order
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div
+                onClick={() => !(submitted || !isActive) && handle("card")}
+                className={`flex flex-col justify-between p-5 border-2 rounded-2xl text-left transition-all duration-200 select-none h-36 ${
+                  submitted || !isActive
+                    ? selectedMethod === "card"
+                      ? "border-[#402970]/20 bg-[#402970]/10 opacity-100"
+                      : "border-slate-100 bg-white opacity-40"
+                    : "border-slate-100 hover:border-[#402970] bg-white hover:bg-[#402970]/5 cursor-pointer active:scale-[0.98]"
+                }`}
+              >
+                <div className={`w-10 h-10 border rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                  (submitted || !isActive) && selectedMethod === "card"
+                    ? "bg-[#402970]/20 border-[#402970]/20"
+                    : "bg-[#402970]/10 border-[#402970]/10"
+                }`}>
+                  <CreditCard size={20} className="text-[#402970]" />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <p className="text-[13px] font-bold text-slate-800">Credit / Debit Card</p>
+                    {(submitted || !isActive) && selectedMethod === "card" && (
+                      <CheckCircle size={14} className="text-[#402970]" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-500 font-medium mt-1 leading-normal">
+                    Pay securely online using Kapruka checkout
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Pre-generated Checkout URL Section */}
+        {step.checkoutUrl && (
+          <div className="bg-[#402970]/5 border border-[#402970]/10 rounded-2xl p-4 flex flex-col gap-3 mt-1">
+            <h5 className="text-xs font-bold text-[#402970]">Kapruka Secure Checkout</h5>
+            <p className="text-[11px] text-slate-600 font-medium leading-relaxed">
+              Your secure checkout link is ready. Proceed to payment to complete your order.
+            </p>
+            <a 
+              href={step.checkoutUrl} 
+              target="_blank" 
+              rel="noopener noreferrer"
+              onClick={() => {
+                if (!submitted && isActive) {
+                  handle("card");
+                }
+              }}
+              className="w-full py-2.5 bg-[#402970] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#301e54] transition-colors shadow-sm"
+            >
+              <ExternalLink size={13} /> Proceed to Payment
+            </a>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Confirmed Variant ──────────────────────────────────────────────────────
+function ConfirmedBubble({ step, onAction, isActive = true }: OrderStepBubbleProps) {
+  const addr = step.confirmedAddress;
+  const cartSubtotal = step.cartItems && step.cartItems.length > 0
+    ? step.cartItems.reduce((sum, item) => sum + (item.price * item.quantity), 0)
+    : (step.product?.price || 0) * (step.confirmedQuantity || 1);
+  const deliveryFee = step.deliveryCheckResult?.flatRateLKR || 0;
+  const totalLKR = cartSubtotal + deliveryFee;
+  const orderFailed = !step.orderId;
+
+  return (
+    <div
+      className={`w-full bg-white border rounded-[20px] shadow-xs p-5 sm:p-6 animate-fadeInScale select-none mt-4 ${
+        orderFailed ? "border-rose-100" : "border-emerald-100"
+      }`}
+    >
+      {/* Header */}
+      <div className="flex items-center gap-2 pb-4 border-b border-slate-100/60 mb-5">
+        <span
+          className={`p-2 rounded-xl shrink-0 ${
+            orderFailed ? "bg-rose-50 text-rose-500 border border-rose-100" : "bg-emerald-50 text-emerald-600 border border-emerald-100"
+          }`}
+        >
+          {orderFailed ? <AlertCircle size={16} /> : <CheckCircle size={16} />}
+        </span>
+        <div>
+          <h4
+            className={`text-sm font-bold ${
+              orderFailed ? "text-rose-700" : "text-emerald-700"
+            }`}
+          >
+            {orderFailed ? "Order Failed" : "Order Confirmed 🎉"}
+          </h4>
+          <p className="text-[10px] text-slate-400 font-semibold mt-0.5">
+            {orderFailed ? "Please check details and retry" : `Order Ref: ${step.orderId || "Pending"}`}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-4">
+        {orderFailed ? (
+          <div className="flex flex-col gap-3">
+            <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
+              We encountered a connection issue while submitting your request to Kapruka order APIs.
+            </p>
+            {!isActive ? (
+              <div className="w-full py-3 bg-[#402970]/10 text-[#402970] border border-[#402970]/15 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs select-none">
+                <RefreshCw size={13} className="text-[#402970]" /> Retry Attempted
+              </div>
+            ) : (
+              <button
+                onClick={() => onAction("I want to retry placing my order")}
+                className="w-full py-3 bg-[#402970] hover:bg-[#301e54] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <RefreshCw size={13} /> Retry Order Submission
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Grid details card layout */}
+            <div className="bg-slate-50/60 border border-slate-100 rounded-2xl p-4 flex flex-col gap-4">
+              {step.cartItems && step.cartItems.length > 0 ? (
+                <div className="flex flex-col gap-3.5 pb-3.5 border-b border-slate-100">
+                  {step.cartItems.map((item, idx) => (
+                    <div key={item.id || item.name || idx} className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt=""
+                            className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
+                          />
+                        ) : (
+                          <div className="w-14 h-14 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                            <Package size={20} className="text-slate-400" />
+                          </div>
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <h5 className="text-xs font-bold text-slate-800 truncate">{cleanProductTitle(item.name)}</h5>
+                          <p className="text-xs text-slate-400 font-semibold mt-1">
+                            Qty: {item.quantity} × Rs. {item.price.toLocaleString()}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-sm font-extrabold text-[#402970] shrink-0">
+                        Rs. {(item.price * item.quantity).toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="flex justify-between items-center pt-3 border-t border-slate-100 mt-1">
+                    <span className="text-xs font-bold text-slate-700">Subtotal</span>
+                    <span className="text-sm font-black text-[#402970]">Rs. {cartSubtotal.toLocaleString()}</span>
+                  </div>
+                  
+                  {/* Delivery Fee Row */}
+                  {deliveryFee > 0 && (
+                    <div className="flex justify-between items-center text-slate-500 pb-2 border-b border-slate-100/60 border-dashed mt-1">
+                      <span className="text-xs font-medium">Delivery Fee</span>
+                      <span className="text-xs font-medium">Rs. {deliveryFee.toLocaleString()}</span>
+                    </div>
+                  )}
+                  
+                  {/* Total Row */}
+                  <div className="flex justify-between items-center pt-1 mt-1">
+                    <span className="text-base font-bold text-slate-800">Total Charged</span>
+                    <span className="text-base font-black text-[#402970]">Rs. {totalLKR.toLocaleString()}</span>
+                  </div>
+                </div>
+              ) : step.product ? (
+                <div className="flex flex-col gap-3.5 pb-3.5 border-b border-slate-100">
+                  <div className="flex items-center gap-3">
+                    {step.product.imageUrl ? (
+                      <img
+                        src={step.product.imageUrl}
+                        alt=""
+                        className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0 bg-white"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                        <Package size={20} className="text-slate-400" />
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <h5 className="text-xs font-bold text-slate-800 truncate">{cleanProductTitle(step.product.name || step.product.title)}</h5>
+                      <p className="text-xs text-slate-400 font-semibold mt-1">
+                        Qty: {step.confirmedQuantity || 1} × Rs. {(step.product.price || 0).toLocaleString()}
+                      </p>
+                    </div>
+                    <span className="text-sm font-extrabold text-[#402970] shrink-0">
+                      Rs. {cartSubtotal.toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between items-center pt-3 border-t border-slate-100 mt-1">
+                    <span className="text-xs font-bold text-slate-700">Subtotal</span>
+                    <span className="text-sm font-black text-[#402970]">Rs. {cartSubtotal.toLocaleString()}</span>
+                  </div>
+                  
+                  {/* Delivery Fee Row */}
+                  {deliveryFee > 0 && (
+                    <div className="flex justify-between items-center text-slate-500 pb-2 border-b border-slate-100/60 border-dashed mt-1">
+                      <span className="text-xs font-medium">Delivery Fee</span>
+                      <span className="text-xs font-medium">Rs. {deliveryFee.toLocaleString()}</span>
+                    </div>
+                  )}
+                  
+                  {/* Total Row */}
+                  <div className="flex justify-between items-center pt-1 mt-1">
+                    <span className="text-base font-bold text-slate-800">Total Charged</span>
+                    <span className="text-base font-black text-[#402970]">Rs. {totalLKR.toLocaleString()}</span>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Side-by-side details layout */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {addr && (
+                  <div className="flex items-start gap-2">
+                    <MapPin size={13} className="text-[#402970] shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-[9px] font-bold text-slate-500">Deliver To</p>
+                      <p className="text-[11px] font-bold text-slate-700 mt-0.5">{addr.name}</p>
+                      <p className="text-[10px] text-slate-500 font-medium mt-0.5 leading-normal truncate-line-clamp">
+                        {addr.address}, {addr.city}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-start gap-2">
+                  <CreditCard size={13} className="text-[#402970] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-[9px] font-bold text-slate-500">Payment</p>
+                    <p className="text-[11px] font-bold text-slate-700 mt-0.5">
+                      {step.paymentMethod === "cod" ? "Cash on Delivery" : "Card Payment (Online)"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {step.paymentMethod === "card" && step.checkoutUrl && (
+              <a
+                href={step.checkoutUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-3 bg-[#402970] hover:bg-[#301e54] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer"
+              >
+                Open Secure Payment Link <ExternalLink size={13} />
+              </a>
+            )}
+
+            {step.paymentMethod === "cod" && (
+              <div className="flex items-start gap-2.5 p-3.5 bg-amber-50/50 border border-amber-100 rounded-xl">
+                <Truck size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                <p className="text-[11px] text-amber-700 font-semibold leading-relaxed">
+                  Courier will collect <strong className="font-extrabold">Rs. {totalLKR.toLocaleString()}</strong> in cash upon delivery.
+                </p>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Out of Stock Variant ───────────────────────────────────────────────────
+function OutOfStockBubble({ step }: { step: OrderFlowStepData }) {
+  return (
+    <div className="w-full bg-white border border-rose-100 rounded-[20px] shadow-xs p-5 sm:p-6 animate-fadeInScale select-none mt-4">
+      <div className="flex items-start gap-3.5">
+        <div className="w-10 h-10 bg-rose-50 border border-rose-100 rounded-xl flex items-center justify-center shrink-0">
+          <AlertCircle size={20} className="text-rose-500" />
+        </div>
+        <div>
+          <h5 className="text-xs font-bold text-rose-700">Currently Out of Stock</h5>
+          <p className="text-[11px] text-rose-600/90 mt-1 leading-normal">
+            We are sorry, but <strong>{step.product?.name || step.product?.title}</strong> is currently unavailable.
+            Please try searching for alternative items or try again later.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Main Export ────────────────────────────────────────────────────────────
+export default function OrderStepBubble({ step, onAction, isActive = true }: OrderStepBubbleProps) {
+  switch (step.phase) {
+    case "qty_ask":
+      return <QtyAskBubble step={step} onAction={onAction} isActive={isActive} />;
+    case "delivery_ask":
+      return <DeliveryAskBubble step={step} onAction={onAction} isActive={isActive} />;
+    case "new_address_form":
+      return <NewAddressFormBubble step={step} onAction={onAction} isActive={isActive} />;
+    case "map_open":
+      return <MapOpenBubble step={step} onAction={onAction} isActive={isActive} />;
+    case "delivery_date_ask":
+      return <DeliveryDateBubble step={step} onAction={onAction} isActive={isActive} />;
+    case "payment_ask":
+      return <PaymentAskBubble step={step} onAction={onAction} isActive={isActive} />;
+    case "confirmed":
+      return <ConfirmedBubble step={step} onAction={onAction} isActive={isActive} />;
+    case "out_of_stock":
+      return <OutOfStockBubble step={step} />;
+    default:
+      return null;
+  }
+}
