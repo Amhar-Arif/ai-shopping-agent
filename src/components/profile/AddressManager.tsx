@@ -228,3 +228,182 @@ function AddressForm({ initial, onSave, onCancel, isSaving }: AddressFormProps) 
                 const lat = e.latLng.lat(); const lng = e.latLng.lng();
                 setMarkerPos({ lat, lng }); handleReverseGeocode(lat, lng);
               }} />
+            )}
+          </GoogleMap>
+        </LoadScript>
+      </div>
+
+      {formattedAddress && (
+        <p className="text-[10px] text-[#402970] font-semibold bg-[#402970]/5 rounded-lg px-2.5 py-1.5 border border-[#402970]/10 truncate">
+          📍 {formattedAddress}
+        </p>
+      )}
+
+      {/* Type chips */}
+      <div className="flex gap-1.5 pt-1">
+        {ADDRESS_TYPES.map(({ value, label, icon: Icon }) => (
+          <button
+            key={value}
+            onClick={() => setAddressType(value)}
+            className={`flex items-center gap-1 px-2.5 py-2 rounded-lg text-[11px] font-bold border transition-all cursor-pointer flex-1 justify-center ${
+              addressType === value ? "bg-[#402970] border-[#402970] text-white" : "bg-white border-slate-200 text-slate-600 hover:border-[#402970]/30"
+            }`}
+          >
+            <Icon size={11} /> {label}
+          </button>
+        ))}
+      </div>
+      {addressType === "custom" && (
+        <div className="flex flex-col gap-1">
+          <input
+            type="text"
+            value={customLabel}
+            onChange={e => {
+              setCustomLabel(e.target.value);
+              // Clear error when user starts typing
+              if (customLabelError) setCustomLabelError("");
+            }}
+            placeholder="e.g. Parents Place, Gym, Office 2"
+            className={`w-full border rounded-lg px-3.5 py-2.5 text-xs outline-none focus:ring-2 bg-white font-medium transition-colors ${
+              customLabelError
+                ? "border-red-400 focus:border-red-400 focus:ring-red-100"
+                : "border-slate-200 focus:border-[#402970]/40 focus:ring-[#402970]/10"
+            }`}
+          />
+          {customLabelError && (
+            <p className="text-[10px] text-red-500 font-semibold leading-snug">{customLabelError}</p>
+          )}
+        </div>
+      )}
+
+      {/* City Dropdown */}
+      <div className="flex flex-col gap-1.5 text-left relative" ref={suggestionsRef}>
+        <label className="text-[10px] font-bold text-slate-700">City</label>
+        <input
+          type="text"
+          value={city}
+          onChange={e => handleCityChange(e.target.value)}
+          onBlur={() => {
+            setTimeout(() => {
+              setCity(prev => {
+                if (prev && !KAPRUKA_CITIES_SET.has(prev)) return "";
+                return prev;
+              });
+            }, 150);
+          }}
+          placeholder="Select or search delivery city"
+          className="border border-slate-200 rounded-lg px-3 py-2.5 text-xs outline-none focus:border-[#402970]/40 focus:ring-2 focus:ring-[#402970]/10 bg-white font-medium"
+        />
+        {showSuggestions && citySuggestions.length > 0 && (
+          <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-50 p-1 flex flex-col gap-0.5 max-h-40 overflow-y-auto">
+            {citySuggestions.map((sug) => (
+              <button
+                key={sug.name}
+                type="button"
+                onClick={() => handleSelectSuggestion(sug.name)}
+                className="w-full text-left px-2.5 py-1.5 text-xs text-slate-700 font-semibold hover:bg-slate-50 rounded-md transition-colors cursor-pointer"
+              >
+                {sug.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Recipient Details */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+        <div className="flex flex-col gap-1.5 text-left">
+          <label className="text-[10px] font-bold text-slate-700">Recipient Name</label>
+          <input
+            type="text"
+            value={recipientName}
+            onChange={e => setRecipientName(e.target.value)}
+            placeholder="e.g. John Doe"
+            className="border border-slate-200 rounded-lg px-3 py-2.5 text-xs outline-none focus:border-[#402970]/40 focus:ring-2 focus:ring-[#402970]/10 bg-white"
+          />
+        </div>
+        <div className="flex flex-col gap-1.5 text-left">
+          <label className="text-[10px] font-bold text-slate-700">Contact Number</label>
+          <div className="flex gap-2">
+            <div className="flex items-center gap-1 border border-slate-200 rounded-lg px-2.5 py-2 bg-slate-50 text-[10px] font-bold text-slate-700 shrink-0 select-none">
+              🇱🇰 +94
+            </div>
+            <input
+              type="tel"
+              value={recipientPhone}
+              onChange={e => setRecipientPhone(e.target.value.replace(/\D/g, '').slice(0, 9))}
+              placeholder="e.g. 71 234 5678"
+              className="flex-1 min-w-0 border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs outline-none focus:border-[#402970]/40 focus:ring-2 focus:ring-[#402970]/10 bg-white font-medium"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="flex gap-2 pt-3 border-t border-slate-200 mt-2">
+        <button onClick={onCancel} className="flex-1 border border-slate-200 text-slate-600 font-bold text-xs py-2.5 rounded-lg hover:bg-slate-100 transition-all cursor-pointer flex items-center justify-center gap-1">
+          <X size={12} /> Cancel
+        </button>
+        <button
+          onClick={handleSubmit}
+          disabled={isSaving || !addressText.trim() || !city.trim() || recipientPhone.length !== 9 || !KAPRUKA_CITIES_SET.has(city) || (addressType === "custom" && (customLabel.trim() === "" || customLabel.trim().toLowerCase() === "home" || customLabel.trim().toLowerCase() === "work"))}
+          className="flex-1 bg-[#402970] hover:bg-[#33205a] disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs py-2.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1 shadow-sm"
+        >
+          {isSaving ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
+          {isSaving ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────
+interface AddressManagerProps {
+  addresses: UserAddress[];
+  /** Called with the full updated address array after any add/edit/delete/default change */
+  onSave: (updated: UserAddress[]) => void;
+  /** When provided (order flow mode), shows a "Deliver Here" button on each card */
+  onSelect?: (address: UserAddress) => void;
+  isSaving?: boolean;
+}
+
+export default function AddressManager({ addresses, onSave, onSelect, isSaving = false }: AddressManagerProps) {
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const handleSetDefault = (id: string) => {
+    const updated = addresses.map(a => ({ ...a, isDefault: a.id === id }));
+    onSave(updated);
+  };
+
+  const handleDelete = (id: string) => {
+    const updated = addresses.filter(a => a.id !== id);
+    // If deleted was default, make first one default
+    if (updated.length > 0 && !updated.some(a => a.isDefault)) {
+      updated[0].isDefault = true;
+    }
+    onSave(updated);
+    setConfirmDeleteId(null);
+  };
+
+  const handleSaveNew = (addr: UserAddress) => {
+    // First address is always default
+    const isFirst = addresses.length === 0;
+    const updated = [...addresses, { ...addr, isDefault: isFirst }];
+    onSave(updated);
+    setShowAddForm(false);
+  };
+
+  const handleSaveEdit = (addr: UserAddress) => {
+    const updated = addresses.map(a => a.id === addr.id ? addr : a);
+    onSave(updated);
+    setEditingId(null);
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      {addresses.length === 0 && !showAddForm && (
+        <div className="text-center py-6 text-slate-400 text-xs">
+          <MapPin size={28} className="mx-auto mb-2 text-slate-200" />
+          No saved addresses yet.
+        </div>
