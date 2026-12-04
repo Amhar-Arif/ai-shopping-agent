@@ -407,3 +407,105 @@ export default function AddressManager({ addresses, onSave, onSelect, isSaving =
           <MapPin size={28} className="mx-auto mb-2 text-slate-200" />
           No saved addresses yet.
         </div>
+      )}
+
+      {addresses.map(addr => (
+        <div key={addr.id} className={`border rounded-xl p-3.5 flex flex-col gap-2.5 bg-white transition-all ${addr.isDefault ? "border-[#402970]/25 bg-[#402970]/[0.02]" : "border-slate-200"}`}>
+          {editingId === addr.id ? (
+            <AddressForm
+              initial={addr}
+              onSave={handleSaveEdit}
+              onCancel={() => setEditingId(null)}
+              isSaving={isSaving}
+            />
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${addr.isDefault ? "bg-[#402970]/10 text-[#402970]" : "bg-slate-100 text-slate-500"}`}>
+                    {typeIcon(addr.type)}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-extrabold text-slate-700">{addr.label}</span>
+                      {addr.isDefault && (
+                        <span className="text-[9px] font-bold bg-[#402970]/10 text-[#402970] px-1.5 py-0.5 rounded-full flex items-center gap-1">
+                          <Star size={8} fill="currentColor" /> Default
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                      {addr.formattedAddress || addr.addressLine}
+                      {addr.city ? ` (${addr.city})` : ""}
+                    </p>
+                    <p className="text-[10px] text-slate-400">{addr.recipientName} · {addr.phone}</p>
+                  </div>
+                </div>
+
+                {/* Actions */}
+                <div className="flex items-center gap-1 shrink-0">
+                  {!addr.isDefault && (
+                    <button
+                      onClick={() => handleSetDefault(addr.id)}
+                      title="Set as default"
+                      className="p-1.5 text-slate-300 hover:text-amber-400 hover:bg-amber-50 rounded-lg transition-all cursor-pointer"
+                    >
+                      <Star size={13} />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setEditingId(addr.id)}
+                    className="p-1.5 text-slate-300 hover:text-[#402970] hover:bg-[#402970]/5 rounded-lg transition-all cursor-pointer"
+                  >
+                    <Pencil size={13} />
+                  </button>
+                  <button
+                    onClick={() => setConfirmDeleteId(addr.id)}
+                    className="p-1.5 text-slate-300 hover:text-red-400 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Delete confirm */}
+              {confirmDeleteId === addr.id && (
+                <div className="flex items-center gap-2 bg-red-50 border border-red-100 rounded-lg px-3 py-2 text-xs">
+                  <span className="text-red-600 font-semibold flex-1">Delete this address?</span>
+                  <button onClick={() => handleDelete(addr.id)} className="text-red-600 font-extrabold hover:text-red-700 cursor-pointer">Delete</button>
+                  <button onClick={() => setConfirmDeleteId(null)} className="text-slate-400 font-semibold hover:text-slate-600 cursor-pointer">Cancel</button>
+                </div>
+              )}
+
+              {/* Deliver Here button (order flow mode) */}
+              {onSelect && (
+                <button
+                  onClick={() => onSelect(addr)}
+                  className="w-full flex items-center justify-center gap-1.5 bg-[#402970] hover:bg-[#33205a] text-white font-bold text-xs py-2.5 rounded-xl transition-all cursor-pointer mt-1"
+                >
+                  Deliver Here <ChevronRight size={13} />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      ))}
+
+      {/* Add new */}
+      {showAddForm ? (
+        <AddressForm
+          onSave={handleSaveNew}
+          onCancel={() => setShowAddForm(false)}
+          isSaving={isSaving}
+        />
+      ) : (
+        <button
+          onClick={() => setShowAddForm(true)}
+          className="flex items-center justify-center gap-1.5 border border-dashed border-slate-300 hover:border-[#402970]/40 text-slate-500 hover:text-[#402970] font-bold text-xs py-3 rounded-xl transition-all cursor-pointer hover:bg-[#402970]/5"
+        >
+          <Plus size={13} /> Add New Address
+        </button>
+      )}
+    </div>
+  );
+}
