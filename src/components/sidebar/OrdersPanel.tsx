@@ -227,3 +227,191 @@ function OrderCard({
             <div className="flex items-center gap-3 min-w-0">
               {item.imageUrl ? (
                 <img
+                  src={item.imageUrl}
+                  alt={item.productName}
+                  className="w-11 h-11 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                  <Package size={16} className="text-slate-400" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <h5 className="text-[11px] sm:text-xs font-extrabold text-slate-700 truncate max-w-[220px] sm:max-w-[420px]">
+                  {item.productName}
+                </h5>
+                <p className="text-[10px] text-slate-400 font-bold mt-0.5">
+                  Qty: {item.quantity} × Rs. {item.priceLKR.toLocaleString()}
+                </p>
+              </div>
+            </div>
+            <span className="text-xs font-black text-[#402970] shrink-0">
+              Rs. {(item.priceLKR * item.quantity).toLocaleString()}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {/* Footer Row: Delivery dates, message, and grand total */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
+        <div className="flex flex-col gap-1.5 min-w-0">
+          {formattedDate && (
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-bold">
+              <CalendarDays size={12} className="text-[#402970]/70" />
+              <span>Deliver by: <span className="text-slate-800 font-extrabold">{formattedDate}</span></span>
+            </div>
+          )}
+          {order.personalMessage && (
+            <div className="flex items-center gap-1.5 text-[10px] text-rose-600 bg-rose-50/50 border border-rose-100/50 px-2 py-0.5 rounded-lg w-fit">
+              <Gift size={10} className="text-rose-500 shrink-0" />
+              <span className="italic font-bold">"{order.personalMessage}"</span>
+            </div>
+          )}
+        </div>
+        <div className="text-left sm:text-right shrink-0">
+          <span className="text-[9px] font-bold text-slate-400 block uppercase tracking-wider">Total Amount</span>
+          <span className="text-base font-black text-[#402970]">
+            Rs. {order.totalLKR.toLocaleString()}
+          </span>
+        </div>
+      </div>
+
+      {/* Tracking actions */}
+      {!isDelivered && order.kaprukaRef && (
+        <div className="pt-3 border-t border-slate-100/60 flex items-center justify-between">
+          <button
+            onClick={handleTrackClick}
+            disabled={trackingState === "loading"}
+            className="flex items-center gap-1.5 text-[11px] font-bold text-white bg-[#402970] hover:bg-[#301e54] rounded-lg px-4 py-2 transition-all cursor-pointer outline-none disabled:opacity-50 shadow-sm active:scale-[0.98]"
+          >
+            {trackingState === "loading" ? (
+              <Loader2 size={12} className="animate-spin text-white" />
+            ) : (
+              <Truck size={12} className="text-white" />
+            )}
+            Track Delivery Status
+          </button>
+          {trackingState && trackingState !== "loading" && (
+            <button
+              onClick={() => setExpanded((e) => !e)}
+              className="flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-slate-700 cursor-pointer outline-none transition-colors border-none bg-transparent"
+            >
+              {expanded ? "Hide Details" : "Show Details"}
+              {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Tracking error */}
+      {trackingState === "error" && (
+        <div className="flex items-center gap-1.5 text-[10px] text-rose-500 font-bold bg-rose-50 border border-rose-100 px-3 py-2 rounded-xl">
+          <AlertCircle size={12} />
+          Tracking is currently unavailable for this order reference.
+        </div>
+      )}
+
+      {/* Inline tracking timeline */}
+      {expanded && trackingState && trackingState !== "loading" && trackingState !== "error" && (
+        <TrackingTimeline tracking={trackingState as TrackingResult} />
+      )}
+    </div>
+  );
+}
+
+// ── Main Orders Panel ─────────────────────────────────────────────────────────
+
+export default function OrdersPanel({ isOpen, onClose }: OrdersPanelProps) {
+  const { user } = useAuth();
+  const [orders, setOrders] = useState<OrderData[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [trackingData, setTrackingData] = useState<
+    Record<string, TrackingResult | "loading" | "error">
+  >({});
+
+  const fetchOrders = useCallback(async () => {
+    if (!user?.id) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/orders?userId=${user.id}`);
+      if (!res.ok) throw new Error("Failed to load orders");
+      const data = await res.json();
+      setOrders(data);
+    } catch {
+      setError("Could not load your orders. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (isOpen && user?.id) {
+      fetchOrders();
+    }
+  }, [isOpen, user?.id, fetchOrders]);
+
+  const handleTrack = async (kaprukaRef: string, orderId: string) => {
+    setTrackingData((prev) => ({ ...prev, [orderId]: "loading" }));
+    try {
+      const res = await fetch(`/api/track?kaprukaRef=${encodeURIComponent(kaprukaRef)}`);
+      if (!res.ok) throw new Error("Not found");
+      const data: TrackingResult = await res.json();
+      setTrackingData((prev) => ({ ...prev, [orderId]: data }));
+    } catch {
+      setTrackingData((prev) => ({ ...prev, [orderId]: "error" }));
+    }
+  };
+
+  const activeOrders = orders.filter((o) => o.status === "pending" || o.status === "processing");
+  const deliveredOrders = orders.filter((o) => o.status === "completed");
+
+  if (!isOpen) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col items-end sm:items-center justify-end sm:justify-center animate-fadeIn">
+      {/* Backdrop */}
+      <div
+        className="absolute inset-0 bg-black/55 backdrop-blur-sm"
+        onClick={onClose}
+        aria-label="Close orders"
+      />
+
+      {/* Modal Container */}
+      <div className="relative w-full sm:max-w-4xl sm:mx-4 max-h-[90vh] sm:max-h-[85vh] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden animate-slideUp sm:animate-fadeInScale border border-slate-100/80">
+        
+        {/* Mobile Drag Handle */}
+        <div className="sm:hidden flex justify-center pt-3 pb-1 shrink-0">
+          <div className="w-10 h-1 bg-slate-200 rounded-full" />
+        </div>
+
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4.5 border-b border-slate-100 shrink-0 bg-white z-10">
+          <div className="flex items-center gap-3">
+            <div className="w-9.5 h-9.5 rounded-xl bg-[#402970]/8 flex items-center justify-center border border-[#402970]/15 text-[#402970]">
+              <Package size={18} />
+            </div>
+            <div>
+              <h3 className="font-extrabold text-slate-800 text-sm sm:text-base leading-tight">
+                My Orders
+              </h3>
+              <p className="text-[11px] text-slate-400 font-bold mt-0.5 uppercase tracking-wider">
+                {orders.length === 0
+                  ? "No orders found"
+                  : `Total orders: ${orders.length}`}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={fetchOrders}
+              disabled={loading}
+              title="Refresh orders"
+              className="p-2 text-slate-400 hover:text-[#402970] hover:bg-[#402970]/5 rounded-lg transition-all cursor-pointer outline-none disabled:opacity-40"
+            >
+              <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+            </button>
+            <button
+              onClick={onClose}
+              className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-all cursor-pointer outline-none"
+            >
