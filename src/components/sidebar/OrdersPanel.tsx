@@ -415,3 +415,94 @@ export default function OrdersPanel({ isOpen, onClose }: OrdersPanelProps) {
               onClick={onClose}
               className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-all cursor-pointer outline-none"
             >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-6 space-y-5 bg-slate-50/30">
+          {/* Loading state */}
+          {loading && orders.length === 0 && (
+            <div className="flex flex-col gap-4">
+              <SkeletonCard />
+              <SkeletonCard />
+              <SkeletonCard />
+            </div>
+          )}
+
+          {/* Error state */}
+          {error && !loading && (
+            <div className="flex flex-col items-center justify-center py-12 text-center gap-3">
+              <AlertCircle size={36} className="text-red-400" />
+              <p className="text-sm text-slate-600 font-medium">{error}</p>
+              <button
+                onClick={fetchOrders}
+                className="text-xs text-[#402970] font-bold hover:underline cursor-pointer"
+              >
+                Try again
+              </button>
+            </div>
+          )}
+
+          {/* Empty state */}
+          {!loading && !error && orders.length === 0 && (
+            <div className="flex flex-col items-center justify-center py-20 text-center gap-4">
+              <div className="p-5 bg-[#402970]/5 rounded-2xl">
+                <Package size={40} className="text-[#402970]/40" />
+              </div>
+              <h3 className="text-sm font-extrabold text-slate-700">No orders yet</h3>
+              <p className="text-xs text-slate-400 max-w-[220px] leading-relaxed">
+                You haven't placed any orders yet. Start shopping!
+              </p>
+              <button
+                onClick={onClose}
+                className="mt-1 text-xs text-white bg-[#402970] hover:bg-[#2e1f52] px-5 py-2.5 rounded-xl font-bold transition-colors cursor-pointer"
+              >
+                Browse Products
+              </button>
+            </div>
+          )}
+
+          {/* Active Orders */}
+          {!loading && activeOrders.length > 0 && (
+            <div className="space-y-3.5">
+              <h3 className="text-[10px] font-extrabold text-slate-500 uppercase tracking-widest px-1">
+                Active Orders
+              </h3>
+              <div className="flex flex-col gap-4">
+                {activeOrders.map((order) => (
+                  <OrderCard
+                    key={order.id}
+                    order={order}
+                    onTrack={handleTrack}
+                    trackingState={trackingData[order.id]}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Delivered Orders */}
+          {!loading && deliveredOrders.length > 0 && (
+            <div className="space-y-3.5">
+              <h3 className="text-[10px] font-extrabold text-slate-500 uppercase tracking-widest px-1">
+                Delivered
+              </h3>
+              <div className="flex flex-col gap-4">
+                {deliveredOrders.map((order) => (
+                  <OrderCard
+                    key={order.id}
+                    order={order}
+                    onTrack={handleTrack}
+                    trackingState={trackingData[order.id]}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
