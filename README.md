@@ -301,3 +301,37 @@ cp .env.example .env
 ```bash
 npx prisma generate
 npm run migrate
+```
+
+### 4. Start the Development Server
+
+```bash
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+---
+
+## 8. Available Scripts
+
+| Command | Description |
+| :--- | :--- |
+| `npm run dev` | Start Next.js development server |
+| `npm run build` | Generate Prisma client and build production bundle |
+| `npm run migrate` | Apply pending Prisma migrations (`prisma migrate deploy`) |
+| `npm run start` | Start production Next.js server |
+| `npm run lint` | Run ESLint across the codebase |
+| `npm run clean` | Remove the `.next` build cache |
+
+---
+
+## 9. Deployment
+
+The repository includes [nixpacks.toml](nixpacks.toml) for zero-config deployment on Railway (or any Nixpacks-compatible host):
+
+- **Install**: `npm ci`
+- **Build**: `npx prisma generate && npm run build`
+- **Start**: `npm start`
+
+Make sure all environment variables from `.env.example` are configured in your hosting provider before deploying.
