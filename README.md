@@ -241,3 +241,63 @@ Retrieves authenticated user orders (`Order` and `OrderItem` records in Prisma) 
 │   │   ├── mcpClient.ts             # Commerce & logistics MCP client wrapper
 │   │   ├── tools.ts                 # Multi-pillar search, delivery, tracking & service tools
 │   │   ├── categoryPageScraper.ts   # Cheerio HTML/JSON-LD catalog scraper
+│   │   ├── checkoutContext.ts       # CheckoutSession DB state helpers
+│   │   ├── orderService.ts          # Order placement & persistence service
+│   │   ├── nlp.ts                   # Intent types & extraction utilities
+│   │   ├── config.ts                # Environment variable validation
+│   │   └── db.ts                    # Prisma client singleton
+│   └── types/                       # Shared TypeScript interfaces (sourcing.ts)
+├── .env.example                     # Environment variable template
+├── nixpacks.toml                    # Nixpacks / Railway build & start config
+└── package.json
+```
+
+---
+
+## 7. Getting Started
+
+### Prerequisites
+
+- **Node.js 20+** and **npm**
+- **PostgreSQL** database (e.g., Supabase PostgreSQL with pooler + direct URLs)
+- **Supabase** project (URL + anon key for authentication)
+- **Google Gemini API Key** (from Google AI Studio)
+- **Google Maps API Key** (with Maps JavaScript API & Geocoding enabled)
+- **Commerce MCP Server URL** (configurable via environment variables)
+
+### 1. Clone & Install Dependencies
+
+```bash
+git clone <your-repo-url>
+cd ai-shopping-agent
+npm install
+```
+
+### 2. Configure Environment Variables
+
+Copy `.env.example` to `.env` and populate your credentials:
+
+```bash
+cp .env.example .env
+```
+
+| Variable | Description |
+| :--- | :--- |
+| `DATABASE_URL` | Pooled PostgreSQL connection URL used by Prisma at runtime |
+| `DIRECT_URL` | Direct PostgreSQL URL used by Prisma for running migrations |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase public anonymous key |
+| `GEMINI_API_KEY` | Google Gemini API key |
+| `FAST_GEMINI_MODEL` | Fast model ID for intent classification and lightweight extraction |
+| `REASONING_GEMINI_MODEL` | Primary Gemini model ID for response synthesis and agent reasoning |
+| `AUTO_COMPLETE_LLM` | Fast model ID for next-phrase query autocomplete |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Google Maps API key for address pin selection and geocoding |
+| `KAPRUKA_MCP_URL` / `KAPRUKA_MCP_TIMEOUT_MS` | Commerce MCP server endpoint and request timeout (ms) |
+| `NEXT_PUBLIC_SITE_URL` | Public deployment URL used for auth callbacks and shareable links |
+| `BRIGHTDATA_API_KEY` / `BRIGHTDATA_ZONE` | Optional proxy unlocker credentials for production category scraping |
+
+### 3. Run Database Migrations & Generate Prisma Client
+
+```bash
+npx prisma generate
+npm run migrate
