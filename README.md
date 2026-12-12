@@ -160,3 +160,84 @@ stateDiagram-v2
     new_address_form --> [*] : Cancel Checkout
     delivery_date_ask --> [*] : Cancel Checkout
     payment_ask --> [*] : Cancel Checkout
+```
+
+---
+
+## 4. Component Details & Design Decisions
+
+### Intent & Search Classification
+Acts as a lightweight gateway before invoking commerce tools. It filters off-topic queries, extracts clean search terms and price constraints, and distinguishes specific product searches from broad exploratory queries (e.g., *"birthday gifts"*, *"flowers"*) that benefit from Category Browse.
+
+### Router Agent (`src/lib/agents/routerAgent.ts`)
+Eliminates brittle regex routing by inspecting active checkout state and recent turns. Supports **`checkout_pause`**: if a shopper asks a side question (such as a shipping policy or product comparison) mid-checkout, the router temporarily routes to the shop/Q&A loop without discarding the active cart or checkout progress.
+
+### Cart Modifier Agent (`src/lib/agents/cartModifierAgent.ts`)
+Parses unstructured requests against the active cart and the last 5 assistant turns of displayed products so shoppers can say *"add the first one"* or *"make it two"* naturally.
+
+### Order Agent (`src/lib/agents/orderAgent.ts`)
+Extracts structured checkout fields (`quantity`, `updatedCartItems`, `usesSavedAddress`, `selectedAddressId`, `deliveryDate`, `personalMessage`, `paymentMethod`) and deterministically restores the active phase when a shopper clicks **Resume Checkout**.
+
+### Category Browse Agent (`src/lib/agents/categoryBrowseAgent.ts`)
+Evaluates exploratory queries against a cached catalog category tree, selects the top 1–3 subcategories, groups semantically overlapping categories into a single unified section, scrapes live catalog entries via Cheerio, and deduplicates items by ID after LLM relevance filtering.
+
+### Order History Viewer
+Retrieves authenticated user orders (`Order` and `OrderItem` records in Prisma) both via conversational queries (`order_history` intent) and through the interactive sidebar `OrdersPanel`, allowing users to review past orders, line items, and order references.
+
+---
+
+## 5. Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Framework** | Next.js 16 (App Router), React 19, TypeScript 5 |
+| **Styling & UI** | Tailwind CSS v4, Lucide React |
+| **AI & Agents** | Google Gemini SDK (`@google/genai`) with Google Search Grounding |
+| **Commerce Integration** | Model Context Protocol (`@modelcontextprotocol/sdk`), Cheerio |
+| **Database & ORM** | PostgreSQL (Supabase) + Prisma 5 (`prisma/schema.prisma`) |
+| **Authentication** | Supabase Auth (`@supabase/supabase-js`, `@supabase/ssr`) |
+| **Maps & Geocoding** | Google Maps JavaScript API (`@react-google-maps/api`) |
+| **Deployment** | Railway / Nixpacks (`nixpacks.toml`) or Docker |
+
+---
+
+## 6. Project Structure
+
+```text
+.
+├── prisma/
+│   ├── schema.prisma                # User, Order, OrderItem, ChatSession, CheckoutSession, ChatMessage
+│   └── migrations/                  # PostgreSQL Prisma migrations
+├── src/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── auth/sync/           # Sync Supabase user into Prisma DB
+│   │   │   ├── chat/                # Main SSE chat orchestrator + autocomplete endpoint
+│   │   │   ├── delivery/            # Delivery availability & shipping rate lookup
+│   │   │   ├── order/               # Order creation via Commerce MCP
+│   │   │   ├── orders/              # Authenticated order history API
+│   │   │   ├── session/             # Chat session CRUD & cart persistence
+│   │   │   ├── track/               # Order / parcel tracking endpoint
+│   │   │   └── user/profile/        # Saved addresses & user profile API
+│   │   ├── auth/callback/           # OAuth / magic-link auth callback
+│   │   └── c/[id]/                  # Shareable / deep-linked chat session page
+│   ├── components/
+│   │   ├── auth/                    # AuthModal
+│   │   ├── chat/                    # ChatWorkspace, ChatMessageTimeline, ChatInputArea,
+│   │   │   │                        # ThinkingPanel, CartModal, ProductCard, ProductGrid,
+│   │   │   │                        # ProductCatalogModal, ShareChatModal, AgeVerificationModal
+│   │   │   └── cards/               # OrderStepBubble, OrderFlowCard, CheckoutCard,
+│   │   │                            # DeliveryCard, DeliveryDateBubble, ServiceListingCard, TrackingCard
+│   │   ├── header/                  # GlobalHeader, LanguagePopover, LocationPopover
+│   │   ├── landing/                 # LandingWorkspace, PillarSuggestionGrid
+│   │   ├── profile/                 # AddressManager, SettingsModal
+│   │   └── sidebar/                 # GlobalSidebar, OrdersPanel, SidebarHistoryList
+│   ├── context/                     # AuthContext, SourcingContext (SSE stream & cart state)
+│   ├── constants/                   # Supported delivery cities & lookup sets
+│   ├── lib/
+│   │   ├── agents/                  # routerAgent, cartModifierAgent, orderAgent, categoryBrowseAgent
+│   │   ├── prompts/                 # Centralized conversational personality prompts
+│   │   ├── supabase/                # Browser & server Supabase clients
+│   │   ├── mcpClient.ts             # Commerce & logistics MCP client wrapper
+│   │   ├── tools.ts                 # Multi-pillar search, delivery, tracking & service tools
+│   │   ├── categoryPageScraper.ts   # Cheerio HTML/JSON-LD catalog scraper
