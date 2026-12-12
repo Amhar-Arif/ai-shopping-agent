@@ -65,3 +65,98 @@ flowchart TD
 
     CancelHandler -->|Clear CheckoutSession & Cart| DB
     CancelHandler -->|Stream Cancelled Event| User
+
+    StartHandler -->|Load Cart & Saved Addresses| DB
+    StartHandler -->|Verify Stock Availability| MCPCommerce["Commerce MCP Server"]:::ext
+    StartHandler -->|Create CheckoutSession: qty_ask| DB
+    StartHandler -->|Stream qty_ask Step| User
+
+    CartModifier["Cart Modifier Agent\nsrc/lib/agents/cartModifierAgent.ts"]:::agent
+    CartModifyHandler -->|Parse Free-Form Cart Intent| CartModifier
+    CartModifier -->|add / remove / update_qty| CartModifyHandler
+    CartModifyHandler -->|Update Cart & Reset Phase if Needed| DB
+    CartModifyHandler -->|Stream Updated Cart| User
+
+    OrderAgent["Order Agent\nsrc/lib/agents/orderAgent.ts"]:::agent
+    CheckoutContinueHandler -->|Evaluate Current Phase| OrderAgent
+    OrderAgent -->|Extract Fields & Next Phase| CheckoutContinueHandler
+
+    Geocoding["Google Geocoding API"]:::ext
+    CheckDelivery["Delivery Check MCP Tool"]:::ext
+    OrderAPI["Order Service / POST /api/order"]:::core
+
+    CheckoutContinueHandler -->|new_address_form to delivery_date_ask| Geocoding
+    CheckoutContinueHandler -->|delivery_date_ask to payment_ask| CheckDelivery
+    CheckoutContinueHandler -->|payment_ask to confirmed| OrderAPI
+
+    OrderAPI -->|Submit Order via MCP| MCPCommerce
+    OrderAPI -->|Save Order & Clear Cart| DB
+    CheckoutContinueHandler -->|Update CheckoutSession| DB
+    CheckoutContinueHandler -->|Stream Next Checkout Step| User
+
+    SearchProducts["Product Search MCP"]:::ext
+    CategoryAgent["Category Browse Agent\nsrc/lib/agents/categoryBrowseAgent.ts"]:::agent
+    Scraper["Cheerio Category Scraper"]:::core
+    RelevanceCheck["Gemini Relevance Validator"]:::core
+    LogisticsAPI["Logistics & Tracking MCP"]:::ext
+    SpecialtyTagging["Local Artisan / Specialty Tagging"]:::core
+    ServiceRegistry["Local Services Registry"]:::core
+    GroundingSearch["Google Search Grounding"]:::ext
+    OrderHistory["Order History Viewer"]:::core
+
+    ShopHandler -->|Product Search| SearchProducts
+    ShopHandler -->|Category Browse| CategoryAgent
+    CategoryAgent -->|Matched Subcategories| Scraper
+    SearchProducts --> RelevanceCheck
+    Scraper -->|Merge & Deduplicate| RelevanceCheck
+    RelevanceCheck --> ShopHandler
+
+    ShopHandler -->|Delivery & Tracking| LogisticsAPI
+    ShopHandler -->|Specialty Sellers| SpecialtyTagging
+    ShopHandler -->|Home Services| ServiceRegistry
+    ShopHandler -->|Policy & General Q&A| GroundingSearch
+    ShopHandler -->|Order History| OrderHistory
+
+    OrderHistory -->|Query Past Orders| DB
+    OrderHistory --> ShopHandler
+    LogisticsAPI --> ShopHandler
+    SpecialtyTagging --> ShopHandler
+    ServiceRegistry --> ShopHandler
+    GroundingSearch --> ShopHandler
+
+    ShopHandler -->|Stream SSE Response & Cards| User
+    ShopHandler -->|Save Assistant Message & Products| DB
+```
+
+---
+
+## 3. Conversational Checkout State Machine
+
+Checkout state is stored as a single source of truth in the `CheckoutSession` table and transitioned cooperatively by the **Router Agent**, **Order Agent**, and **Chat Orchestrator**.
+
+```mermaid
+stateDiagram-v2
+    [*] --> qty_ask : User starts checkout (checkout_start)
+
+    qty_ask --> qty_ask : Quantity adjusted or unclear (stay=true)
+    qty_ask --> delivery_ask : User confirms quantity
+
+    delivery_ask --> delivery_date_ask : User selects a saved address
+    delivery_ask --> new_address_form : User chooses to enter a new address
+    delivery_ask --> delivery_ask : Unclear response (stay=true)
+
+    new_address_form --> delivery_date_ask : Address submitted & geocoded
+
+    delivery_date_ask --> payment_ask : Delivery date & message confirmed (fee checked)
+    delivery_date_ask --> delivery_date_ask : Unavailable date or unclear (stay=true)
+
+    payment_ask --> confirmed : Payment method selected (COD / Card) & order placed
+    payment_ask --> payment_ask : Unclear response (stay=true)
+
+    confirmed --> [*]
+
+    qty_ask --> [*] : Cancel Checkout (checkout_cancel)
+    delivery_ask --> [*] : Cancel Checkout
+    new_address_form --> [*] : Cancel Checkout
+    delivery_date_ask --> [*] : Cancel Checkout
+    payment_ask --> [*] : Cancel Checkout
